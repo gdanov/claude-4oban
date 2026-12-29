@@ -3,52 +3,20 @@ import type { EngineInterface, TurnCompleteInput } from 'claude-code'
 import { redacted } from './clean'
 import type { Finding } from './detect'
 import type { Mood } from './mood'
-import type { Gap, Proof } from './proof'
-
-const TIMEOUT_MS = 5_000
 
 type Ending = TurnCompleteInput['reason']
 
 /** One line of the session's log file. */
 export type Entry =
-  | { readonly event: 'prompt'; readonly action: 'logged' | 'context-added'; readonly mood: Mood }
-  | { readonly event: 'bash'; readonly action: 'denied'; readonly reason: string }
-  | { readonly event: 'bash'; readonly action: 'probe-failed'; readonly reason: string }
+  | { readonly event: 'prompt'; readonly action: 'logged'; readonly mood: Mood }
+  | { readonly event: 'prompt'; readonly action: 'nudge-failed' | 'read-failed'; readonly reason: string }
+  | { readonly event: 'bash'; readonly action: 'reminded' }
   | { readonly event: 'question'; readonly action: 'returned' | 'asked'; readonly sentences: ReadonlyArray<{ readonly quote: string }> }
-  /** `judge-failed`: a claim was accepted because the small model gave no usable answer. */
-  | { readonly event: 'start'; readonly action: 'probe-failed' | 'read-failed' | 'register-failed' | 'judge-failed' | 'gate-failed'; readonly reason: string }
-  /** A reply ended after its first refused change, or a command that changed files. */
-  | { readonly event: 'start'; readonly action: 'cut' | 'script'; readonly tool: string }
-  | {
-      readonly event: 'start'
-      readonly action: 'proven' | 'not-accepted'
-      /** `lost`: not found, and the conversation no longer holds every message. */
-      readonly order: Proof['order']
-      readonly plan: Proof['plan']
-      /** Why no plan is needed, in the agent's words. */
-      readonly reason?: string
-      readonly gaps: ReadonlyArray<Gap['kind']>
-      /** How many rules stood in the way. */
-      readonly stopped: number
-      /** What the small model said about the order and the plan, and how long it took; absent when it was not asked. */
-      readonly judged?: { readonly order: string; readonly plan: string; readonly ms: number }
-    }
-  | {
-      readonly event: 'start'
-      readonly action: 'denied'
-      readonly tool: string
-      /** Whether the user's message read like a question. */
-      readonly isAsking: boolean
-      /** How the turn ended. */
-      readonly ended: Ending
-      /** What the agent did later in the turn: calls refused after it, and changing calls that ran. */
-      readonly followed: { readonly again: number; readonly changes: number }
-    }
   | { readonly event: 'rule'; readonly action: 'list-failed' | 'read-failed' | 'save-failed' | 'check-failed' | 'probe-failed'; readonly reason: string }
   | { readonly event: 'rule'; readonly action: 'listed'; readonly file: string; readonly demands: number; readonly ms: number }
   | {
       readonly event: 'rule'
-      /** A change was held against the rules before it was made. */
+      /** The first change after a message was held against the rules. */
       readonly action: 'foreseen'
       readonly ms: number
       readonly demands: number
@@ -58,13 +26,13 @@ export type Entry =
     }
   | {
       readonly event: 'rule'
-      /** A rule stood in the way of a change. */
-      readonly action: 'stopped'
+      /** A rule spoke against that change, and the agent was told. */
+      readonly action: 'named'
       readonly rule: string
       readonly file: string
       readonly change: string
       readonly why: string
-      /** What the agent was told to do first. */
+      /** What had to come first. */
       readonly first: string
     }
   | {
@@ -131,27 +99,36 @@ const withoutSecrets = (_key: string, value: unknown): unknown => (typeof value 
 
 let unwritten: ReadonlyArray<Line> = []
 
-/**
- * Appends what is not written yet to this session's own file. `$.fs` has no
- * append, and a rewrite would race parallel hooks. After Esc the engine lets no
- * call through until the turn is over, so those lines wait for the next time.
- */
-export async function flush($: EngineInterface): Promise<void> {
-  const lines = unwritten
-  unwritten = []
+/** What the log file of this session has to hold, and whether the disk may lack some of it. */
+let log = { file: '', text: '', isDue: false }
+
+let writing: Promise<void> = Promise.resolve()
+
+async function save($: EngineInterface): Promise<void> {
   try {
-    const home = await $.env.get('HOME')
-    const sessionId = await $.session.id()
+    const file = `${await $.env.get('HOME')}/.claude/4oban/${await $.session.id()}.jsonl`
     const cwd = await $.session.cwd()
-    const stdin = lines.map(({ time, entry }) => `${JSON.stringify({ time, cwd, ...entry }, withoutSecrets)}\n`).join('')
-    const argv = ['sh', '-c', 'mkdir -p "$1" && cat >> "$1/$2"', 'sh', `${home}/.claude/4oban`, `${sessionId}.jsonl`]
-    const done = lines.length === 0 ? undefined : await $.process.run(argv, { stdin, timeoutMs: TIMEOUT_MS })
-    if (done !== undefined && done.exitCode !== 0) failed($, `exit ${done.exitCode}: ${done.stderr}`)
+    const known = log.file === file ? log : { file, text: (await $.fs.exists(file)) ? await $.fs.read(file) : '', isDue: false }
+    const added = unwritten.map(({ time, entry }) => `${JSON.stringify({ time, cwd, ...entry }, withoutSecrets)}\n`)
+    unwritten = []
+    log = { file, text: known.text + added.join(''), isDue: known.isDue || added.length > 0 }
+    if (log.isDue) await $.fs.write(file, log.text)
+    log = { ...log, isDue: false }
   } catch (err) {
     const cause = errorText(err)
-    if (isAbort(cause)) unwritten = [...lines, ...unwritten]
-    else failed($, cause)
+    if (!isAbort(cause)) failed($, cause)
   }
+}
+
+/**
+ * Writes what is not written yet to this session's own file. `$.fs` has no
+ * append, so the file is written whole, one write after the other. After Esc
+ * the engine lets no call through until the turn is over, so what is due then
+ * waits for the next time.
+ */
+export async function flush($: EngineInterface): Promise<void> {
+  writing = writing.then(() => save($))
+  await writing
 }
 
 export async function record($: EngineInterface, entry: Entry): Promise<void> {

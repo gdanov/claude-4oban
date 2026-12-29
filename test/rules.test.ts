@@ -1,7 +1,7 @@
 import { describe, expect, type Engine, test } from 'claude-code/testing'
 
 import { keyOf } from '../hooks/demands'
-import { calls, CHECK, claim, type Entry, human, instruct, interrupt, play, read, request, says, type Seen, type Setup, start, world } from './world'
+import { calls, CHECK, type Entry, human, instruct, interrupt, play, read, request, says, type Seen, type Setup, start, world } from './world'
 
 const FILE = '/home/t/.claude/rules/doors.md'
 const SHORT = '~/.claude/rules/doors.md'
@@ -19,9 +19,8 @@ const LOST = { demand: 2, action: PAINTED, why: 'The name is gone.', repair: 'Wr
 const PAINT = calls('Write', { file_path: '/work/app/door.txt' })
 const DRAFT = 'The door is red.'
 const FINAL = 'The door is as it was. Shall I paint it red, or leave it?'
-const REPO = { root: '/work/app', status: '## home...far/home\n M sink.txt' }
 
-const setup = (more: Setup): Setup => ({ lists: () => DEMANDS, folder: () => REPO, ...more })
+const setup = (more: Setup): Setup => ({ lists: () => DEMANDS, ...more })
 
 /** A session in which the user ordered the door to be painted. */
 const painting = async ($: Engine, seen: Seen, files: Readonly<Record<string, string>> = { [FILE]: DOORS }) => {
@@ -29,7 +28,6 @@ const painting = async ($: Engine, seen: Seen, files: Readonly<Record<string, st
   await instruct($, files)
   await seen.settle()
   await human($, 'paint the door')
-  await claim($, { order: 'paint the door', plan: 'small: one door', change: 'door.txt: red' })
 }
 
 const nudges = (turn: Awaited<ReturnType<typeof play>>) => turn.calls.filter(c => c.tool === CHECK && c.told !== '').map(c => c.told)
@@ -356,7 +354,7 @@ describe('when the check runs', () => {
     expect(seen.checked).toHaveLength(0)
   })
 
-  test('after a change the gate could not look at', async ($, on) => {
+  test('after a change made while the folder was unknown', async ($, on) => {
     let isGone = false
     const seen = world(on, setup({ replies: [calls('Read', { file_path: '/a.ts' }), says(DRAFT), says(DRAFT)], isLost: call => call === 'session.cwd' && isGone }))
     await start($)
@@ -534,12 +532,10 @@ describe('the lists of the rules', () => {
 })
 
 describe('what the check reads', () => {
-  test('is the lists, the words of the user, the actions with their marks and the state of the repo', async ($, on) => {
-    const states = ['## home\n M sink.txt', '## home\n M sink.txt\n?? door.txt']
+  test('is the lists, the words of the user, and the actions with their marks', async ($, on) => {
     const seen = world(
       on,
       setup({
-        folder: () => ({ ...REPO, status: states.length > 1 ? (states.shift() ?? '') : (states[0] ?? '') }),
         outcome: (tool, first) => (first.includes('broken') ? { isError: true, result: 'exit 1', text: 'Exit code 1\nno paint' } : first.includes('barred') ? { deny: 'not allowed' } : undefined),
         replies: [
           calls('Bash', { command: 'make broken' }),
@@ -565,42 +561,7 @@ describe('what the check reads', () => {
       '4. Write: door.txt',
       `5. Closing message to the user: ${DRAFT}`,
     ])
-    expect(part('repository_state', prompt(seen)).split('\n')).toEqual([
-      'folder: /work/app',
-      'linked worktree: no',
-      'git status when the turn began:',
-      '## home',
-      ' M sink.txt',
-      'git status when the turn ended:',
-      '## home',
-      ' M sink.txt',
-      '?? door.txt',
-    ])
     expect(prompt(seen)).toMatch(/Check this turn against all \d+ demands now\. Return only the JSON\.$/)
-  })
-
-  test('names a folder the agent came to later, and whether it is a linked worktree', async ($, on) => {
-    const seen = world(
-      on,
-      setup({
-        folder: path => (path.startsWith('/work/other') ? { root: '/work/other', isLinked: true, status: '## side' } : REPO),
-        replies: [calls('Write', { file_path: '/work/other/door.txt' }), says(DRAFT), says(DRAFT)],
-      }),
-    )
-    await painting($, seen)
-    await play($)
-
-    expect(part('repository_state', prompt(seen))).toContain('folder: /work/other\nlinked worktree: yes\ngit status when the agent first used this folder in the turn:\n## side')
-  })
-
-  test('has no state of a repo git cannot read, which is said on screen once', async ($, on) => {
-    const seen = world(on, setup({ folder: () => 'fatal: bad object HEAD', replies: [PAINT, says(DRAFT), says(DRAFT)] }))
-    await painting($, seen)
-    await play($)
-
-    expect(part('repository_state', prompt(seen))).toBe('')
-    expect(seen.notices).toEqual([expect.stringContaining('bad object HEAD')])
-    expect(failures(seen)[0]).toMatchObject({ action: 'probe-failed' })
   })
 
   test('has no secret in it, and neither has the log', async ($, on) => {
@@ -663,7 +624,6 @@ describe('what the check reads', () => {
     )
     await painting($, seen)
     await human($, 'yes, go')
-    await claim($, { change: 'door.txt: red' })
     await play($, { steps: 1 })
     await $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 'q1', questions })
     await $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 'q2', questions })

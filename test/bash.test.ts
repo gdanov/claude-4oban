@@ -1,56 +1,47 @@
 import { expect, test } from 'claude-code/testing'
 
-import { LOAD_PROBE } from '../hooks/load'
-import { world } from './world'
+import { calls, human, instruct, play, says, start, world } from './world'
 
-const BUSY = { stdout: '90.00 80.00 60.00 1/100 5\n8\n', exitCode: 0 }
-const IDLE = { stdout: '1.00 1.00 1.00 1/100 5\n8\n', exitCode: 0 }
-const HEAVY = { tool: 'Bash', command: 'bun test' } as const
+test('a heavy command runs, and the agent is reminded of the shared CPU', async ($, on) => {
+  const seen = world(on)
 
-test('a heavy command on an overloaded host is refused', async ($, on) => {
-  const seen = world(on, { probe: BUSY })
+  const done = await $.tool.call({ tool: 'Bash', command: 'bun test' })
 
-  const result = await $.tool.call(HEAVY)
-
-  expect(result.isError === true ? result.text : result.deny).toContain('Refused')
-  expect(seen.ran).toHaveLength(0)
-  expect(seen.probes).toEqual([LOAD_PROBE])
-  expect(seen.entries).toMatchObject([{ event: 'bash', action: 'denied' }])
-})
-
-test('a heavy command on an idle host runs', async ($, on) => {
-  const seen = world(on, { probe: IDLE })
-
-  await $.tool.call(HEAVY)
-
+  expect(done.deny).toBeUndefined()
   expect(seen.ran).toEqual(['Bash'])
+  expect(done.context?.join('\n')).toContain('share the CPU')
+  expect(seen.entries).toMatchObject([{ event: 'bash', action: 'reminded' }])
 })
 
-test('a light command is not probed', async ($, on) => {
-  const seen = world(on, { probe: BUSY })
+test('a light command and a heavy one that was refused get no reminder', async ($, on) => {
+  const seen = world(on, { outcome: (_, first) => (first === 'bun test' ? { deny: 'not allowed' } : undefined) })
 
-  await $.tool.call({ tool: 'Bash', command: 'git status' })
-
-  expect(seen.probes).toHaveLength(0)
-  expect(seen.ran).toEqual(['Bash'])
+  expect((await $.tool.call({ tool: 'Bash', command: 'git status' })).context).toBeUndefined()
+  expect((await $.tool.call({ tool: 'Bash', command: 'bun test' })).context).toBeUndefined()
+  expect(seen.entries).toEqual([])
 })
 
-test('a probe that cannot run lets the command run and is logged', async ($, on) => {
-  const seen = world(on, { probe: 'throws' })
+test('the plugin refuses no change and starts no program', async ($, on) => {
+  const changes = [
+    calls('Write', { file_path: '/work/app/a.ts' }),
+    calls('Bash', { command: 'git commit -m x' }),
+    calls('Bash', { command: 'bun test' }),
+    calls('Bash', { command: 'npm install x' }),
+    calls('Agent', { description: 'Build it' }),
+  ]
+  const seen = world(on, {
+    lists: () => [{ quote: 'Always shut the door behind you.', step: '', broken: '', except: '' }],
+    stops: [[{ demand: 1, why: 'It is open.', first: 'Shut it.' }]],
+    replies: [...changes, says('Done.'), says('Done.')],
+  })
+  await start($)
+  await instruct($, { '/home/t/.claude/rules/doors.md': 'Always shut the door behind you.' })
+  await seen.settle()
+  await human($, 'why is the door open?')
 
-  await $.tool.call(HEAVY)
-  await $.tool.call(HEAVY)
+  const turn = await play($)
 
-  expect(seen.ran).toEqual(['Bash', 'Bash'])
-  expect(seen.entries).toMatchObject([{ event: 'bash', action: 'probe-failed' }, { event: 'bash', action: 'probe-failed' }])
-  expect(seen.notices).toEqual([expect.stringMatching(/^4oban: heavy commands.*no such program/)])
-})
-
-test('a probe that exits non-zero lets the command run and is logged', async ($, on) => {
-  const seen = world(on, { probe: { stdout: '', exitCode: 127 } })
-
-  await $.tool.call(HEAVY)
-
-  expect(seen.ran).toEqual(['Bash'])
-  expect(seen.entries).toMatchObject([{ action: 'probe-failed', reason: 'exit 127: ' }])
+  expect(turn.calls.map(c => c.denied).filter(Boolean)).toEqual([])
+  expect(seen.ran).toEqual(['Write', 'Bash', 'Bash', 'Bash', 'Agent'])
+  expect(seen.programs).toEqual([])
 })

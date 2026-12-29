@@ -4,8 +4,7 @@ import type { Breach } from './brief'
 import { type Finding, flagged, isSameText, isStillIn } from './detect'
 import { isForRule, leaveOpen, newWork, type Work } from './inspect'
 import { errorText, record } from './record'
-import { CHECK_TOOL } from './start'
-import { HELD_TITLE, WORKING } from './texts'
+import { CHECK_TOOL, HELD_TITLE, WORKING } from './texts'
 
 type Nudge = {
   readonly draft: string

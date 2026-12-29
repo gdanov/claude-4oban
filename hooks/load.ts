@@ -1,25 +1,3 @@
-/** argv printing the 1-minute load first on line one and the online core count on line two. */
-export const LOAD_PROBE: ReadonlyArray<string> = [
-  'sh',
-  '-c',
-  'cat /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg; getconf _NPROCESSORS_ONLN',
-]
-
-/** The refusal text for a probe output whose load is above twice the cores; undefined otherwise, or when unreadable. */
-export const overloadReason = (probeStdout: string): string | undefined => {
-  const [, load, cores] =
-    /^\s*\{?\s*(\d+(?:\.\d+)?)\s[^\n]*\n\s*(\d+)\s*$/.exec(probeStdout) ?? []
-  const isOver = Number(cores) > 0 && Number(load) > 2 * Number(cores)
-
-  return isOver
-    ? `Refused: this host's 1-minute load is ${Number(load)} on ${cores} cores, above twice the core count. ` +
-        'Another suite, build or load test would slow down everything that runs here. ' +
-        `Either wait, with one bounded until-loop run in the background that ends when the load is below ${cores}, ` +
-        'or run only the test files your change touches, with a small worker limit. ' +
-        'Do not retry the same command at once, and do not get around this refusal through a script or another tool.'
-    : undefined
-}
-
 /** A command and its arguments. */
 export type Words = ReadonlyArray<string>
 
@@ -34,19 +12,24 @@ const TOKEN =
 
 const SEPARATOR = /^(?:&&|\|\||[;&|()\n`])$/
 const REDIRECT = /^(?:\d*(?:>>?|<+)&?|&>>?)$/
+const INTO_FILE = />$/
 
 type Scan = {
   done: ReadonlyArray<Words>
   words: Words
   word: string | undefined
-  isRedirected: boolean
+  /** The files the output goes to. */
+  written: ReadonlyArray<string>
+  /** The redirect whose target comes next. */
+  redirect: string | undefined
 }
 
-const endWord = ({ done, words, word, isRedirected }: Scan): Scan => ({
+const endWord = ({ done, words, word, written, redirect }: Scan): Scan => ({
   done,
-  words: word === undefined || isRedirected ? words : [...words, word],
+  words: word === undefined || redirect !== undefined ? words : [...words, word],
   word: undefined,
-  isRedirected: isRedirected && word === undefined,
+  written: word === undefined || !INTO_FILE.test(redirect ?? '') ? written : [...written, word],
+  redirect: word === undefined ? redirect : undefined,
 })
 
 const unquote = (token: string) =>
@@ -66,22 +49,25 @@ const step = (scan: Scan, token: string): Scan =>
             done: [...scan.done, endWord(scan).words],
             words: [],
             word: undefined,
-            isRedirected: false,
+            written: endWord(scan).written,
+            redirect: undefined,
           }
         : REDIRECT.test(token)
-          ? { ...endWord(scan), isRedirected: true }
+          ? { ...endWord(scan), redirect: token }
           : { ...scan, word: (scan.word ?? '') + unquote(token) }
 
-const segments = (command: string): ReadonlyArray<Words> => {
-  const scan = (clean(command).match(TOKEN) ?? []).reduce(step, {
-    done: [],
-    words: [],
-    word: undefined,
-    isRedirected: false,
-  })
+const NOTHING: Scan = { done: [], words: [], word: undefined, written: [], redirect: undefined }
 
-  return [...scan.done, endWord(scan).words]
+const scanned = (command: string): Scan => endWord((clean(command).match(TOKEN) ?? []).reduce(step, NOTHING))
+
+const segments = (command: string): ReadonlyArray<Words> => {
+  const { done, words } = scanned(command)
+
+  return [...done, words]
 }
+
+/** The files a shell line sends output to, in order. */
+export const redirectsOf = (command: string): ReadonlyArray<string> => scanned(command).written.filter(file => !file.startsWith('/dev/'))
 
 const TEST_FILE =
   /(?:[._](?:test|spec|e2e)(?:\.[cm]?[jt]sx?)?|\.eval\.[cm]?[jt]sx?|(?:^|\/)(?:tests?|__tests__|e2e)\/[^*]*\.[cm]?[jt]sx?)(?::\d+)*$/

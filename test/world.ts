@@ -4,7 +4,6 @@ import { type Engine, mock } from 'claude-code/testing'
 import { BEFORE_PROMPT, CHECK_PROMPT, LIST_PROMPT } from '../hooks/prompts'
 
 export const CHECK = 'mcp__4oban__closing_check'
-export const GATE = 'mcp__4oban__before_change'
 
 export type Entry = Readonly<Record<string, unknown>>
 
@@ -26,14 +25,7 @@ export type Found = { readonly demand: number | string; readonly action: string;
 /** What the check before a change found, as the model writes it. */
 export type Stop = { readonly demand: number | string; readonly why?: string; readonly first?: string }
 
-/** What the small model says about an order and a plan: the reason for a no. */
-export type Opinion = { readonly order?: string; readonly plan?: string }
-
-/** What the small model answers: an opinion, the text of its reply, or why there is none. */
-export type Judged = Opinion | string | NoAnswer
-
 export type Setup = {
-  readonly judge?: () => Judged | Promise<Judged>
   /** The demands the small model finds in an instruction file; none when absent. */
   readonly lists?: (prompt: string) => ReadonlyArray<object> | string | NoAnswer | Promise<ReadonlyArray<object>>
   /** What the check finds, one answer for each request, in order; nothing when they run out. */
@@ -44,18 +36,14 @@ export type Setup = {
   readonly stored?: Readonly<Record<string, unknown>>
   /** Whether the folder of the lists can only be read. */
   readonly saveFails?: boolean
-  /** What git says about the checkout a path is in; undefined outside one, a string for what it complains about. */
-  readonly folder?: (path: string) => { readonly root: string; readonly isLinked?: boolean; readonly status: string } | string | undefined
   /** What a call comes to when it does not simply run. */
   readonly outcome?: (tool: string, first: string) => { readonly deny: string } | { readonly isError: true; readonly result: string; readonly text: string } | undefined
   /** Whether a call on the session is refused now. */
   readonly isLost?: (call: 'session.id' | 'session.cwd') => boolean
   /** The model's answers, one for each request, in order. */
   readonly replies?: ReadonlyArray<Reply>
-  /** Whether git ignores a file; a string for what it complains about. */
-  readonly ignored?: (file: string) => boolean | string
-  /** What the state of the repo reads as, asked before and after a command; `fails` for what git complains about. */
-  readonly repo?: () => string | { readonly fails: string }
+  /** The folder the session runs in. */
+  readonly cwd?: string
   /** The id of the conversation. */
   readonly id?: () => string
   /** The conversation the session starts with. */
@@ -66,12 +54,12 @@ export type Setup = {
   /** What a tool answers with, by its name. */
   readonly results?: Readonly<Record<string, object>>
   readonly toolFails?: boolean
-  readonly probe?: { readonly stdout: string; readonly exitCode: number } | 'throws'
   readonly logFails?: boolean
   /** Whether the user pressed Esc, so that the engine cuts what the plugin starts to write its log. */
   readonly isCut?: () => boolean
-  /** Which tools the session refuses. */
-  readonly registerFails?: boolean | string
+  /** What the log file of the session holds already. */
+  readonly log?: string
+  readonly registerFails?: boolean
   readonly appendFails?: boolean
   /** The tools another mod or a setting keeps from the model. */
   readonly hidden?: ReadonlyArray<string>
@@ -80,11 +68,12 @@ export type Setup = {
 export type Seen = {
   /** The lines written to the plugin's log file. */
   readonly entries: Entry[]
-  readonly probes: (readonly string[])[]
+  /** The programs the plugin started. */
+  readonly programs: (readonly string[])[]
+  /** What the log file holds. */
+  readonly log: () => string
   /** Every `$.ui.log` line. */
   readonly notices: string[]
-  /** The requests about an order and a plan. */
-  readonly asked: ModelCompleteInput[]
   /** The requests for a list of an instruction file's demands. */
   readonly listed: ModelCompleteInput[]
   /** The requests that check a turn against the rules. */
@@ -117,7 +106,9 @@ const LISTS = '/home/t/.claude/4oban/lists'
 /** The name of a file in the folder of the lists; empty for any other path. */
 const listAt = (path: string): string => (path.startsWith(`${LISTS}/`) ? path.slice(LISTS.length + 1) : '')
 
-const ruling = (no: string | undefined) => (no === undefined ? { reason: 'It fits.', answer: 'yes' } : { reason: no, answer: 'no' })
+const LOG = /^\/home\/t\/\.claude\/4oban\/[^/]+\.jsonl$/
+
+const entriesIn = (text: string): ReadonlyArray<Entry> => text.trimEnd().split('\n').filter(Boolean).map(line => JSON.parse(line))
 
 const AGENT: Omit<AgentInfo, 'id' | 'status'> = {
   description: 'd',
@@ -161,11 +152,12 @@ export const calls = (tool: string, input: object, text?: string): Reply => ({
 export const world = (on: On, setup: Setup = {}): Seen => {
   const clock = mock.clock(on)
   const session = setup.appendFails === true ? undefined : mock.session(on)
+  let logged = setup.log ?? ''
   const seen: Seen = {
     entries: [],
-    probes: [],
+    programs: [],
+    log: () => logged,
     notices: [],
-    asked: [],
     listed: [],
     checked: [],
     foreseen: [],
@@ -183,9 +175,17 @@ export const world = (on: On, setup: Setup = {}): Seen => {
   mock.env(on, { HOME: '/home/t', TMPDIR: '/var/tmp-t/' })
   if (setup.appendFails === true) on('session.append', () => ({ deny: 'no rows here' }))
   on('session.id', () => (setup.isLost?.('session.id') === true ? { deny: 'no session' } : answer(setup.id?.() ?? 's1')))
-  on('session.cwd', () => (setup.isLost?.('session.cwd') === true ? { deny: 'no folder' } : answer('/work/app')))
-  on('fs.exists', (_, e) => answer(seen.kept.has(listAt(e.path))))
+  on('session.cwd', () => (setup.isLost?.('session.cwd') === true ? { deny: 'no folder' } : answer(setup.cwd ?? '/work/app')))
+  on('fs.exists', (_, e) => answer(LOG.test(e.path) ? logged !== '' : seen.kept.has(listAt(e.path))))
   on('fs.write', (_, e) => {
+    const isLog = LOG.test(e.path)
+    if (isLog && setup.isCut?.() === true) return { deny: '4oban: $.fs.write aborted' }
+    if (isLog && setup.logFails === true) return { deny: 'ENOSPC: disk full' }
+    if (isLog) {
+      seen.entries.push(...entriesIn(e.text).slice(entriesIn(logged).length))
+      logged = e.text
+      return answer(undefined)
+    }
     if (setup.saveFails === true || listAt(e.path) === '') return { deny: 'EROFS: read-only file system' }
     seen.kept.set(listAt(e.path), JSON.parse(e.text))
     return answer(undefined)
@@ -230,10 +230,7 @@ export const world = (on: On, setup: Setup = {}): Seen => {
       await outlived(said, e)
       return isNoAnswer(said) ? failed(said) : replied(Array.isArray(said) ? { steps: [], findings: said } : said)
     }
-    seen.asked.push(e)
-    const said = (await setup.judge?.()) ?? {}
-    await outlived(said, e)
-    return isNoAnswer(said) ? failed(said) : replied(typeof said === 'string' ? said : { order: ruling(said.order), plan: ruling(said.plan) })
+    return { deny: 'no other question is known' }
   })
   on('session.info', () => answer({ transcriptPath: '', scratchpadDir: '/scratch/s1', draftsDir: '/home/t/.claude/plans/s1-drafts' }))
   on('session.messages', () => answer((setup.history ?? []).map(row => ({ toolUses: [], ...row }))))
@@ -245,6 +242,7 @@ export const world = (on: On, setup: Setup = {}): Seen => {
   })
   on('tool.offer', (_, e) => ({ isOffered: setup.hidden?.includes(e.tool) !== true }))
   on('fs.read', (_, e) => {
+    if (LOG.test(e.path)) return answer(logged)
     const list = seen.kept.get(listAt(e.path))
     const text = list === undefined ? setup.disk?.[e.path] : typeof list === 'string' ? list : JSON.stringify(list)
     return text === undefined ? { deny: 'ENOENT' } : answer(text)
@@ -261,7 +259,7 @@ export const world = (on: On, setup: Setup = {}): Seen => {
     return answer(undefined)
   })
   on('tool.register', (_, e) => {
-    if (setup.registerFails === true || setup.registerFails === e.name) return { deny: 'no tools here' }
+    if (setup.registerFails === true) return { deny: 'no tools here' }
     seen.registered.push(e.name)
     return answer({ tool: `mcp__4oban__${e.name}` })
   })
@@ -287,31 +285,8 @@ export const world = (on: On, setup: Setup = {}): Seen => {
   })
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('process.run', (_, e) => {
-    const isLog = e.argv[0] === 'sh' && e.argv.includes('/home/t/.claude/4oban')
-    const done = { stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
-    if (isLog && setup.isCut?.() === true) return { deny: '4oban: $.process.run(sh) aborted' }
-    if (isLog) {
-      if (setup.logFails !== true) seen.entries.push(...(e.init?.stdin ?? '').trimEnd().split('\n').map(line => JSON.parse(line)))
-      return answer({ ...done, stdout: '', exitCode: setup.logFails === true ? 1 : 0, stderr: setup.logFails === true ? 'disk full' : '' })
-    }
-    if (e.argv[3] === 'ignored') {
-      const isIgnored = setup.ignored?.(e.argv[4] ?? '') ?? false
-      return answer({ ...done, stdout: '', exitCode: typeof isIgnored === 'string' ? 128 : isIgnored ? 0 : 1, stderr: typeof isIgnored === 'string' ? isIgnored : '' })
-    }
-    if (e.argv[3] === 'folder') {
-      const [path = '', ...known] = e.argv.slice(4)
-      const at = setup.folder?.(path)
-      if (typeof at === 'string') return answer({ ...done, stdout: '', exitCode: 128, stderr: at })
-      const lines = at === undefined ? [] : known.includes(at.root) ? [at.root] : [at.root, at.isLinked === true ? 'yes' : 'no', at.status]
-      return answer({ ...done, stdout: lines.join('\n'), exitCode: at === undefined ? 128 : 0, stderr: at === undefined ? 'fatal: not a git repository' : '' })
-    }
-    if (e.argv[3] === 'state') {
-      const state = setup.repo?.() ?? ''
-      return answer({ ...done, ...(typeof state === 'string' ? { stdout: state, exitCode: 0 } : { stdout: '', exitCode: 128, stderr: state.fails }) })
-    }
-    seen.probes.push(e.argv)
-    if (setup.probe === 'throws') return { deny: 'no such program' }
-    return answer({ ...done, stdout: setup.probe?.stdout ?? '', exitCode: setup.probe?.exitCode ?? 0 })
+    seen.programs.push(e.argv)
+    return { deny: 'no programs here' }
   })
   on('prompt.submit', (_, e) => ({ text: e.text, ...(e.context === undefined ? {} : { context: e.context }) }))
   on('prompt.attachment', (_, e) => ({ text: e.text }))
@@ -351,15 +326,6 @@ export type Played = {
   /** The text of each step as the user saw it, steps without text left out. */
   readonly shown: ReadonlyArray<string>
   readonly calls: ReadonlyArray<Call>
-}
-
-/** What the agent answers in the gate's tool. */
-export type Claim = { readonly order?: string; readonly plan?: string; readonly change?: string }
-
-/** Calls the gate's tool as the agent does, and gives what it read. */
-export const claim = async ($: Engine, input: Claim, agentId?: string): Promise<string> => {
-  const done = await $.tool.call({ tool: GATE, ...input, ...(agentId === undefined ? {} : { agentId }) })
-  return String(done.result)
 }
 
 /** The tools the replies of the tests call, by the one argument that matters. */

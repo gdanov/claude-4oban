@@ -57,7 +57,7 @@ test('an angry prompt gets context and keeps its text', async ($, on) => {
   expect(result.text).toBe('the fucking hinge came off again')
   expect(result.context?.join('\n')).toContain('Start with the fix or the fact')
   expect(result.context?.join('\n')).toContain('no apology')
-  expect(seen.entries).toMatchObject([{ event: 'prompt', mood: 'angry', action: 'context-added' }])
+  expect(seen.entries).toMatchObject([{ event: 'prompt', mood: 'angry', action: 'logged' }])
 })
 
 test('a confused prompt gets the plain-explanation context', async ($, on) => {
@@ -69,19 +69,53 @@ test('a confused prompt gets the plain-explanation context', async ($, on) => {
   expect(result.context?.join('\n')).toContain('do that too')
 })
 
-test('a calm prompt gets nothing', async ($, on) => {
+const ORDERED = 'Do their words order it?'
+const PLANNED = 'Have they seen your plan'
+const RULED = 'What do their rules want to happen first?'
+const asksIn = (context: ReadonlyArray<string> | undefined) => [ORDERED, PLANNED, RULED].filter(ask => context?.join('\n').includes(ask))
+
+test('every prompt a person typed brings the questions before a change, and keeps its text', async ($, on) => {
   const seen = world(on)
 
-  expect((await $.prompt.submit(typed('add a timer to the oven page'))).context).toBeUndefined()
+  const result = await $.prompt.submit(typed('add a timer to the oven page'))
+
+  expect(result.text).toBe('add a timer to the oven page')
+  expect(result.context).toHaveLength(1)
+  expect(asksIn(result.context)).toEqual([ORDERED, PLANNED, RULED])
+  expect(result.context?.[0]).not.toContain('reads like a question')
   expect(seen.entries).toMatchObject([{ mood: 'calm', action: 'logged' }])
 })
 
-test('a slash command gets no context', async ($, on) => {
+test('a question is said to read like one, and a plain go is asked only about the rules', async ($, on) => {
+  world(on)
+
+  expect((await $.prompt.submit(typed('why is the oven page slow?'))).context?.[0]).toMatch(/^This message reads like a question/)
+  expect(asksIn((await $.prompt.submit(typed('yes, go ahead'))).context)).toEqual([RULED])
+})
+
+test('in plan mode there are no questions', async ($, on) => {
+  world(on)
+  await $.prompt.attachment({ type: 'plan_mode', text: 'plan', origin: { kind: 'engine' } })
+
+  expect((await $.prompt.submit(typed('add a timer to the oven page'))).context).toBeUndefined()
+})
+
+test('a slash command brings the questions, but its words tell no mood', async ($, on) => {
   world(on)
 
   const result = await $.prompt.submit({ ...typed('/review the fucking hinge'), command: { name: 'review', args: 'the fucking hinge' } })
 
-  expect(result.context).toBeUndefined()
+  expect(result.context).toHaveLength(1)
+  expect(asksIn(result.context)).toContain(RULED)
+})
+
+test('a prompt that cannot be looked at goes on, and one line on screen says so', async ($, on) => {
+  const seen = world(on, { isLost: call => call === 'session.id' })
+
+  const result = await $.prompt.submit(typed('add a timer to the oven page'))
+
+  expect(result.text).toBe('add a timer to the oven page')
+  expect(seen.notices.filter(n => /without the questions.*no session/.test(n))).toHaveLength(1)
 })
 
 test('a prompt no person typed gets no context and no log', async ($, on) => {
@@ -107,7 +141,29 @@ test('a failing log write breaks nothing and is shown once', async ($, on) => {
   const first = await $.prompt.submit(typed('fuck, the lid is stuck'))
   await $.prompt.submit(typed('still stuck, you idiot'))
 
-  expect(first.context).toHaveLength(1)
+  expect(first.context).toHaveLength(2)
   expect(seen.notices).toHaveLength(1)
   expect(seen.notices[0]).toContain('disk full')
+})
+
+describe('the log file', () => {
+  const old = `${JSON.stringify({ event: 'prompt', action: 'logged', mood: 'calm' })}\n`
+
+  test('keeps what an earlier run of the session wrote', async ($, on) => {
+    const seen = world(on, { log: old })
+
+    await $.prompt.submit(typed('add a timer'))
+    await $.prompt.submit(typed('add a bell'))
+
+    expect(seen.log().startsWith(old)).toBe(true)
+    expect(seen.log().trimEnd().split('\n')).toHaveLength(3)
+  })
+
+  test('gets every line when several are written at the same time', async ($, on) => {
+    const seen = world(on)
+
+    await Promise.all(['a', 'b', 'c', 'd'].map(name => $.prompt.submit(typed(`add ${name}`))))
+
+    expect(seen.log().trimEnd().split('\n')).toHaveLength(4)
+  })
 })

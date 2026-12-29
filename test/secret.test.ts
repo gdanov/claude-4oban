@@ -1,6 +1,6 @@
 import { describe, type Engine, expect, test } from 'claude-code/testing'
 
-import { calls, CHECK, claim, human, instruct, play, says, type Seen, type Setup, start, world } from './world'
+import { calls, CHECK, human, instruct, play, says, type Seen, type Setup, start, world } from './world'
 
 const KEY = `ghp_${'a1'.repeat(15)}`
 const FILE = '/home/t/.claude/rules/doors.md'
@@ -9,13 +9,12 @@ const RULE = `Always ${OPEN} ${KEY}.`
 const CUT = `Always ${OPEN} [redacted].`
 const ORDER = 'paint the door'
 const PAINT = calls('Write', { file_path: '/work/app/door.txt' })
-const SMALL = { order: ORDER, plan: 'small: one door', change: 'door.txt: red' }
 
 /** The list a model makes that copies its sentences from the text it got. */
 const copied = (prompt: string) => prompt.split('\n').filter(line => line.startsWith('Always')).map(quote => ({ quote, step: 'painting a door', broken: 'not opened', except: '' }))
 
 const painting = async ($: Engine, on: Parameters<typeof world>[0], setup: Setup, order = ORDER): Promise<Seen> => {
-  const seen = world(on, { folder: () => ({ root: '/work/app', status: '## home' }), ...setup })
+  const seen = world(on, setup)
   await start($)
   await instruct($, { [FILE]: `# Doors\n\n${RULE}\n\nA door is seen by everybody.` })
   await seen.settle()
@@ -23,7 +22,7 @@ const painting = async ($: Engine, on: Parameters<typeof world>[0], setup: Setup
   return seen
 }
 
-const sent = ({ asked, listed, checked, foreseen }: Seen) => JSON.stringify([asked, listed, checked, foreseen])
+const sent = ({ listed, checked, foreseen }: Seen) => JSON.stringify([listed, checked, foreseen])
 const logged = ({ entries }: Seen) => JSON.stringify(entries)
 
 describe('a key in an instruction file', () => {
@@ -31,7 +30,6 @@ describe('a key in an instruction file', () => {
 
   test('is not sent, stored or logged, and the rule around it is still found broken', async ($, on) => {
     const seen = await painting($, on, { lists: copied, checks: [[broken]], replies: [PAINT, says('The door is red.'), says('The door is open.')] })
-    await claim($, SMALL)
 
     const turn = await play($)
 
@@ -44,10 +42,10 @@ describe('a key in an instruction file', () => {
     expect(logged(seen)).not.toContain(KEY)
   })
 
-  test('is not sent while there is no list, and the rule still stands in the way', async ($, on) => {
+  test('is not sent while there is no list, and the rule is still named', async ($, on) => {
     const seen = await painting($, on, { lists: () => new Promise(() => undefined), stops: [[{ demand: 2, why: 'It is shut.', first: 'Open it.' }]] })
 
-    expect(await claim($, SMALL)).toContain(CUT)
+    expect((await $.tool.call({ tool: 'Write', file_path: '/work/app/door.txt', content: 'red' })).context?.join('\n')).toContain(CUT)
 
     expect(seen.foreseen).toHaveLength(1)
     expect(sent(seen)).not.toContain(KEY)
@@ -63,34 +61,13 @@ describe('a key in an instruction file', () => {
   })
 })
 
-describe('a key in the conversation', () => {
-  test('is not sent to the judge, and a quote that holds it is still found', async ($, on) => {
-    const order = `paint the door, its code is ${KEY}`
-    const seen = await painting($, on, { replies: [says(`I use ${KEY} for it.`)] }, order)
-    await play($)
-    const plan = `yes, and the wall behind it, with ${KEY}`
-    await human($, plan)
+test('a key in the conversation is not sent', async ($, on) => {
+  const seen = await painting($, on, { lists: copied, replies: [PAINT, says(`I used ${KEY} for it.`), says('It is red.')] }, `paint the door, its code is ${KEY}`)
+  await play($)
 
-    expect(await claim($, { ...SMALL, order, plan })).toContain('Accepted')
-
-    expect(seen.asked).toHaveLength(1)
-    expect(seen.asked[0]?.prompt.split('paint the door, its code is [redacted]')).toHaveLength(3)
-    expect(seen.asked[0]?.prompt.split('yes, and the wall behind it, with [redacted]')).toHaveLength(3)
-    expect(sent(seen)).not.toContain(KEY)
-  })
-
-  test('is not in the claim when the quoted answer comes from a dialog', async ($, on) => {
-    const question = `Is this plan fine: open it with ${KEY}?`
-    const questions = [{ question, header: 'Plan', options: [{ label: 'Yes, start', description: `with ${KEY}` }, { label: 'No', description: 'd' }], multiSelect: false }]
-    const seen = await painting($, on, { results: { AskUserQuestion: { questions, answers: { [question]: 'Yes, start' } } } })
-    await $.tool.call({ tool: 'AskUserQuestion', questions })
-    await $.tool.call({ tool: 'AskUserQuestion', questions })
-
-    expect(await claim($, { ...SMALL, plan: 'yes, start' })).toContain('Accepted')
-
-    expect(seen.asked[0]?.prompt).toContain('Is this plan fine: open it with [redacted]?')
-    expect(sent(seen)).not.toContain(KEY)
-  })
+  expect(seen.foreseen[0]?.prompt).toContain('paint the door, its code is [redacted]')
+  expect(seen.checked[0]?.prompt).toContain('I used [redacted] for it.')
+  expect(sent(seen)).not.toContain(KEY)
 })
 
 describe('a key is not logged', () => {
@@ -111,18 +88,13 @@ describe('a key is not logged', () => {
     expect(logged(seen)).not.toContain(KEY)
   })
 
-  test('from an announced change, the reason of a small change and the reasons of the models', async ($, on) => {
-    const seen = await painting($, on, {
-      lists: copied,
-      judge: () => ({ plan: `Nobody named ${KEY}.` }),
-      stops: [[{ demand: 1, why: `The code ${KEY} was not used.`, first: `Open it with ${KEY}.` }]],
-    })
-    await claim($, { ...SMALL, plan: `small: only ${KEY}`, change: `door.txt: red, opened with ${KEY}` })
+  test('from a changing command and the reasons of the model', async ($, on) => {
+    const seen = await painting($, on, { lists: copied, stops: [[{ demand: 1, why: `The code ${KEY} was not used.`, first: `Open it with ${KEY}.` }]] })
+    await $.tool.call({ tool: 'Bash', command: `TOKEN=${KEY} git commit -m red` })
 
-    expect(logged(seen)).toContain('Nobody named [redacted].')
-    expect(logged(seen)).toContain('red, opened with [redacted]')
     expect(logged(seen)).toContain('The code [redacted] was not used.')
-    expect(logged(seen)).toContain('only [redacted]')
+    expect(logged(seen)).toContain('Open it with [redacted].')
+    expect(logged(seen)).toContain('git commit -m red')
     expect(logged(seen)).not.toContain(KEY)
   })
 })

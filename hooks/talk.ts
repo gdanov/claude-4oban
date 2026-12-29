@@ -1,7 +1,6 @@
 import type { EngineInterface, SessionMessage } from 'claude-code'
 
 import { filesNamed } from './acts'
-import type { Said } from './proof'
 import { errorText, record } from './record'
 
 /** What stood in the conversation: a message, or a question dialog and what the user picked in it. */
@@ -9,34 +8,19 @@ export type Row =
   | { readonly by: 'user' | 'agent'; readonly text: string }
   | { readonly by: 'dialog'; readonly question: string; readonly options: ReadonlyArray<string>; readonly text: string }
 
-/** The conversation as the user saw it, oldest first. */
-export type Talk = {
-  readonly rows: ReadonlyArray<Row>
-  /** Whether the agent, or this list, may lack what stood before. */
-  readonly isCut: boolean
-}
-
-/** What the user typed or picked, and whether the agent had written to them before. */
-export const saidIn = (rows: ReadonlyArray<Row>): ReadonlyArray<Said> => {
-  const first = rows.findIndex(row => row.by !== 'user')
-  return rows.flatMap((row, i) => (row.by === 'agent' ? [] : [{ text: row.text, isReply: first >= 0 && i >= first }]))
-}
-
 const rowOf = (message: SessionMessage): ReadonlyArray<Row> =>
   message.text.trim() === '' || (message.role === 'user' && (message.toolResults ?? []).length > 0)
     ? []
     : [{ by: message.role === 'user' ? 'user' : 'agent', text: message.text }]
 
 /** What the conversation holds before the plugin has heard any of it, and the files the agent read in it. */
-export async function talkIn($: EngineInterface): Promise<{ readonly talk: Talk; readonly reads: ReadonlyArray<string> }> {
+export async function talkIn($: EngineInterface): Promise<{ readonly rows: ReadonlyArray<Row>; readonly reads: ReadonlyArray<string> }> {
   try {
     const messages = await $.session.messages()
-    const rows = messages.flatMap(rowOf)
-    // The rows start at the last compaction, and nothing on them tells whether there was one.
-    return { talk: { rows, isCut: rows.length > 0 }, reads: messages.flatMap(m => m.toolUses).flatMap(({ tool, input }) => filesNamed(tool, input)) }
+    return { rows: messages.flatMap(rowOf), reads: messages.flatMap(m => m.toolUses).flatMap(({ tool, input }) => filesNamed(tool, input)) }
   } catch (err) {
-    await record($, { event: 'start', action: 'read-failed', reason: errorText(err) })
-    return { talk: { rows: [], isCut: true }, reads: [] }
+    await record($, { event: 'prompt', action: 'read-failed', reason: errorText(err) })
+    return { rows: [], reads: [] }
   }
 }
 

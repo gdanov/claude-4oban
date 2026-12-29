@@ -5,11 +5,10 @@ import { isSameBreach } from '../hooks/breaches'
 import { type Breach, briefOf, type Evidence } from '../hooks/brief'
 import { cleaned, flat, shortened } from '../hooks/clean'
 import { bodyOf, checklistOf, demandsIn, keyOf } from '../hooks/demands'
-import { folderLines } from '../hooks/folders'
 import { saidInRefusal } from '../hooks/talk'
 
 const AT = { cwd: '/work/app', home: '/home/t' }
-const NOTHING: Evidence = { rows: [], from: 0, isStarted: false, notes: [], known: [], acts: [], draft: 'Done.', state: [], earlier: [], disputes: [] }
+const NOTHING: Evidence = { rows: [], from: 0, isStarted: false, notes: [], known: [], acts: [], draft: 'Done.', earlier: [], disputes: [] }
 const said = (evidence: Partial<Evidence>): string => briefOf({ ...NOTHING, ...evidence }).text.split('<user_said>\n')[1]?.split('\n</user_said>')[0] ?? ''
 
 describe('a line about a call', () => {
@@ -133,14 +132,6 @@ describe('what the user said', () => {
 test('blocks without content are left out', () => {
   const { text } = briefOf(NOTHING)
   expect(['memory_notes', 'read_before', 'earlier_check'].filter(tag => text.includes(tag))).toEqual([])
-})
-
-test('the state of a folder has at most 25 files', () => {
-  const status = ['## home', ...Array.from({ length: 27 }, (_, i) => `?? ${i}.txt`)].join('\n')
-  const lines = folderLines({ root: '/home/t/x', isLinked: true, before: '## home', isFromStart: true }, status, '/home/t', true)
-  expect(lines.slice(0, 6)).toEqual(['folder: ~/x', 'linked worktree: yes', 'git status when the turn began:', '## home', 'git status when the turn ended:', '## home'])
-  expect(lines.at(-2)).toBe('(2 more)')
-  expect(lines).toHaveLength(6 + 25 + 2)
 })
 
 describe('a list of demands', () => {

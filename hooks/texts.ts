@@ -2,8 +2,9 @@ import { isToAsk } from './breaches'
 import type { Breach, Followed, Hurdle } from './brief'
 import type { Finding, Kind } from './detect'
 import type { Mood } from './mood'
-import type { Gap, Needs } from './proof'
-import { CHECK_TOOL, GATE_TOOL } from './start'
+import type { Order } from './order'
+
+export const CHECK_TOOL = 'mcp__4oban__closing_check'
 
 /** What the agent reads beside a prompt in that mood. */
 export const MOOD_CONTEXT: Readonly<Record<Exclude<Mood, 'calm'>, string>> = {
@@ -21,89 +22,38 @@ const MAX_QUOTE = 300
 
 const clipped = (s: string): string => (s.length <= MAX_QUOTE ? s : `${s.slice(0, MAX_QUOTE)}…`)
 
-const LEAD = {
-  refused: `Nothing has run. Call ${GATE_TOOL} first. Only that opens the way: not the same call again, and not another tool.`,
-  script: `This command changed files before you called ${GATE_TOOL}. Undo nothing because of that, and call it before you go on.`,
-}
+const ORDERED = 'Do their words order it? If they only ask something or want an analysis, answer and change nothing.'
+const PLANNED = 'Have they seen your plan, or is nothing left for them to choose? If neither, show a short plan first, with the choices you made for them, and stop.'
+const RULED = 'What do their rules want to happen first? Do that first. If it is to ask them, ask and wait.'
 
-const ASKED_FOR_ORDER = [
-  "- order: the user's exact words that order this change. None? Change nothing and answer them.",
-  '- plan: their exact words that approve a plan you showed them, or "small: " and why nothing is left for them to choose. Neither? Show a short plan with the choices you made for them, and stop.',
-]
-
-const ASKED_FOR_CHANGE = '- change: what you will change and where, in one line. It is held against their rules.'
-
-export type Start = {
-  readonly how: keyof typeof LEAD
-  readonly needs: Needs
-  /** Whether the user's message reads like a question. */
-  readonly isAsking: boolean
-}
-
-/** What the agent reads about its first change after a message of the user. */
-export const startText = ({ how, needs, isAsking }: Start): string =>
+/** What the agent reads beside a message of the user. */
+export const startText = (order: Order): string =>
   [
-    LEAD[how],
-    ...(needs.order && isAsking ? ['Their last message reads like a question or a request for analysis.'] : []),
-    ...(needs.order ? ASKED_FOR_ORDER : []),
-    ...(needs.change ? [ASKED_FOR_CHANGE] : []),
-    'Do not mention this check to the user.',
-    NO_PERMISSION,
+    ...(order === 'answer' ? ['This message reads like a question or a request for analysis.'] : []),
+    'Before your first change after this message, ask yourself:',
+    ...[...(order === 'go' ? [] : [ORDERED, PLANNED]), RULED].map((ask, i) => `${i + 1}. ${ask}`),
+    `Do not mention this to the user. ${NO_PERMISSION}`,
   ].join('\n')
 
-export const STILL_CLOSED = `Nothing has run. ${GATE_TOOL} has accepted no answer yet. What it asks for is above.`
-export const SCRIPT_AGAIN = `This command changed files too. Undo nothing because of that, and call ${GATE_TOOL} before you go on.`
+const hurdleLine = ({ rule, path, why, first }: Hurdle): string => `- "${clipped(rule)}" (${path})${why === '' ? '' : `: ${why}`}\n  What had to come first: ${first}`
 
-export const ACCEPTED = `Accepted. Make the change. ${NO_PERMISSION}`
-export const NOT_FOR_AGENTS = 'Nothing is asked of a subagent here. Go on with your task.'
-
-const GAPS: Readonly<Record<Gap['kind'], string>> = {
-  'no-order': 'order: empty',
-  'unknown-order': 'order: not in any message the user typed',
-  'no-plan': 'plan: empty',
-  'unknown-plan': 'plan: not in any message the user typed, and it does not start with "small: "',
-  'early-plan': 'plan: typed before you had written anything to them, so it approves no plan',
-  'refused-order': 'order: not accepted',
-  'refused-plan': 'plan: not accepted',
-  'no-change': 'change: empty',
-}
-
-const gapLines = (gaps: ReadonlyArray<Gap>): ReadonlyArray<string> =>
-  gaps.map(({ kind, quote, why }) => `- ${GAPS[kind]}${quote.trim() === '' ? '' : `: "${clipped(quote)}"`}${why === undefined ? '' : `. ${why}`}`)
-
-const hurdleLine = ({ rule, path, why, first }: Hurdle): string => `- their rule "${clipped(rule)}" (${path}) stands in the way${why === '' ? '' : `: ${why}`}\n  First: ${first}`
-
-const NOT_FOUND = 'Copy the exact words and call this again with every field. If there are no such words, make no change: answer the user, or show a short plan with the choices you made for them, and stop.'
-const NOT_TRUE = 'Another wording of the same claim opens nothing. Make no change now: answer the user, or show them a short plan with the choices you made for them, and stop. Only if other words of theirs do say it, quote those.'
-const IN_THE_WAY = `Make no change yet. Do what stands after "First", then call this again. Is it to ask the user, ask them now, in your message or in a dialog, and wait. Only what they say after that opens the way: an earlier question does not count, nor does a reply that leaves the question out. When you ask, do not recommend the option their rule speaks against. ${NO_PERMISSION}`
-
-/** What the agent reads when its answer is not accepted. */
-export const gapsText = (gaps: ReadonlyArray<Gap>, hurdles: ReadonlyArray<Hurdle>): string =>
+/** What the agent reads beside the result of its first change when rules speak against it. */
+export const hurdlesText = (hurdles: ReadonlyArray<Hurdle>): string =>
   [
-    'Not accepted:',
-    ...gapLines(gaps),
+    "These of the user's rules speak against this change:",
     ...hurdles.map(hurdleLine),
-    ...(gaps.length === 0 ? [] : [gaps.some(({ why }) => why !== undefined) ? NOT_TRUE : NOT_FOUND]),
-    ...(hurdles.length === 0 ? [] : [IN_THE_WAY]),
+    'Put that right now, before you change anything else, in the way the rule says and without losing work.',
+    ...(hurdles.some(({ first }) => isToAsk(first)) ? ['If it is to ask the user, ask them now, in your message or in a dialog, and wait for their answer. Do not recommend the option their rule speaks against.'] : []),
+    `Do not mention this check to the user. ${NO_PERMISSION}`,
   ].join('\n')
+
+/** What the agent reads beside the result of a whole test suite, a build of everything or a load test. */
+export const HEAVY = 'That was a heavy command, and others may share the CPU of this machine. Be careful with the next one: run only what your change touches, with few workers, one at a time.'
 
 /** What a subagent reads below its task. */
 export const agentText = (rules: ReadonlyArray<Followed>): string => ["The user's rules that apply to this work:", ...rules.map(({ rule, path }) => `- "${rule}" (${path})`)].join('\n')
 
 const text = (description: string) => ({ type: 'string', description })
-
-export const GATE_SPEC = {
-  description:
-    'Call this before your first change in a session, and again before the first one after each message of the user. A change is a file you write or edit, or work you hand to an agent. Until it accepts, such a call is refused and what you wrote in it is lost. Your quotes are compared with what the user typed. A model that reads the conversation decides whether they order this change and whether the user has seen a plan or needs none. Another holds the change against the rule files of the user and the state of the repo, and names what a rule wants to happen first. After a mere go-ahead only `change` is needed. A subagent does not need it. Do not mention it to the user.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      order: text("The user's exact words in this session that order this change."),
-      plan: text('Their exact words that approve a plan you showed them, or "small: " and one line why nothing is left for them to choose.'),
-      change: text('What you will change and where, in one line.'),
-    },
-  },
-}
 
 const CHECK_DESCRIPTION =
   "The user's 4oban plugin calls this by itself on a closing message before it is shown. It answers with what needs another look. Call it yourself only when it named a broken rule and is wrong: then give `disputes`, and no draft. That does not settle a finding whose repair is to ask the user: ask them."
@@ -182,7 +132,7 @@ export const nudgeText = (look: Look): string =>
     ...listing('What you did in this turn:', look.isAgain ? [] : look.actions.map(action => `- ${action}`)),
   ].join('\n')
 
-export const QUESTION_RETURNED = `The user has not seen this question yet. What the conversation, their rules or the code settle, decide yourself. What stays a matter of their taste goes into the plan as your choice, named, so they can object. If only they can know it, ask again and they will see it. ${NO_PERMISSION}`
+export const QUESTION_RETURNED = `The user has not seen this question yet. What the conversation, their rules or the code settle, decide yourself. What stays a matter of their taste goes into the plan as your choice, named, so they can object. If only they can know it, or a rule of theirs wants it asked, ask again and they will see it. ${NO_PERMISSION}`
 
 export const WORKING = 'the agent is rechecking its answer'
 export const CHECKING = 'checking the turn against your rules'
@@ -196,12 +146,9 @@ export const HELD_TITLE = 'Stopped before this message was shown:'
 /** The parts of the plugin that can fail, and what the user reads on screen when one does. */
 export const OFF = {
   check: 'closing messages go out unchecked',
-  gate: 'changes go through without the questions',
-  judge: 'an order and a plan were accepted without a second opinion',
+  start: 'your messages reach the agent without the questions that go with them',
   rules: 'broken rules may go unnoticed',
   lists: 'an instruction file is checked sentence by sentence, without a list of its demands',
   saving: 'the lists of the demands in your instruction files cannot be saved and are made anew in every session',
-  scripts: 'files changed by scripts are not noticed',
-  load: 'heavy commands run without a look at the load of this machine',
 }
 export type Part = keyof typeof OFF

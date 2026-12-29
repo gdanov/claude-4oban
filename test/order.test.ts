@@ -1,19 +1,19 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { isAsking, isGo } from '../hooks/order'
+import { orderIn } from '../hooks/order'
 
-describe('isGo', () => {
+describe('a go', () => {
   const go = [
     'go', 'yes', 'ok, do it', 'proceed', 'keep going, please', 'Yes, go ahead.', 'go go go', 'yes, all of that', 'fine with both', 'continue',
     'that looks fine, continue', 'approved', '1', 'do 3 and 4', 'sounds perfect!',
   ]
-  for (const text of go) test(`a go: ${text}`, () => expect(isGo(text)).toBe(true))
+  for (const text of go) test(`is one: ${text}`, () => expect(orderIn(text)).toBe('go'))
 
   const other = ['', 'is it open?', 'ready?', 'ok, add a retry to the fetch', 'no', 'do not print', 'good enough reasons to rewrite it', 'fix the parser', 'and', 'it']
-  for (const text of other) test(`not a go: ${text}`, () => expect(isGo(text)).toBe(false))
+  for (const text of other) test(`is none: ${text}`, () => expect(orderIn(text)).not.toBe('go'))
 })
 
-describe('isAsking', () => {
+describe('a message that wants an answer', () => {
   const asking = [
     'why is the build slow?',
     'Analyze the seating plan and tell me what is wrong',
@@ -25,7 +25,7 @@ describe('isAsking', () => {
     'is the recipe folder backed up?',
     'your opinion on rye flour',
   ]
-  for (const text of asking) test(`asks: ${text}`, () => expect(isAsking(text)).toBe(true))
+  for (const text of asking) test(`is one: ${text}`, () => expect(orderIn(text)).toBe('answer'))
 
   const ordering = [
     'add a retry to the fetch',
@@ -38,5 +38,5 @@ describe('isAsking', () => {
     'do not use salted butter here',
     'the shelf has labels. do the drawer too',
   ]
-  for (const text of ordering) test(`does not only ask: ${text}`, () => expect(isAsking(text)).toBe(false))
+  for (const text of ordering) test(`is none: ${text}`, () => expect(orderIn(text)).toBe('other'))
 })

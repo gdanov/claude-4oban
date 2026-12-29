@@ -58,7 +58,7 @@ export const checking = (list: Checklist, evidence: Evidence): Question<Checked>
   return about('low', CHECK_PROMPT, list, brief, `Check this turn against all ${list.demands.length} demands now.`, reply => checkedIn(reply, list.demands, items))
 }
 
-/** What stands in the way of a change, the other rules that apply to it, and how many findings named a rule that does not exist. */
+/** What speaks against a change, the other rules that apply to it, and how many findings named a rule that does not exist. */
 export type Foreseen = { readonly hurdles: ReadonlyArray<Hurdle>; readonly apply: ReadonlyArray<Followed>; readonly dropped: number }
 
 const MAX_APPLY = 8
@@ -74,7 +74,7 @@ const foreseenIn = (reply: unknown, demands: ReadonlyArray<Placed>): Foreseen | 
   return Array.isArray(findings) ? { hurdles, apply: apply.slice(0, MAX_APPLY), dropped: findings.length - hurdles.length } : undefined
 }
 
-/** Asks which of the demands stand in the way of a change. */
+/** Asks which of the demands speak against a change. */
 export const foreseeing = (list: Checklist, ahead: Ahead): Question<Foreseen> =>
   about('medium', BEFORE_PROMPT, list, aheadOf(ahead), `Hold all ${list.demands.length} demands against this change now.`, reply => foreseenIn(reply, list.demands))
 

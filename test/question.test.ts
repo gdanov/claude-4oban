@@ -44,7 +44,7 @@ test('the reason names an open choice in the plan, and leaves to the user what o
   const reason = denied(await attempt($, 'Push the branch now?'))
 
   expect(reason).toContain('goes into the plan as your choice')
-  expect(reason).toContain('If only they can know it, ask again')
+  expect(reason).toContain('ask again and they will see it')
   expect(reason).toContain('has not seen this question')
 })
 

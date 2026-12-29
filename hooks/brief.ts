@@ -7,7 +7,7 @@ export type Breach = {
   /** The rule in the words of its file. */
   readonly rule: string
   readonly path: string
-  /** What broke it: an item of the actions, or a line about the state of the repo. */
+  /** What broke it: an item of the actions. */
   readonly did: string
   readonly why: string
   readonly repair: string
@@ -16,7 +16,7 @@ export type Breach = {
 /** A rule the agent has to follow. */
 export type Followed = Pick<Breach, 'rule' | 'path'>
 
-/** A rule that stands in the way of a change, and what it wants to happen first. */
+/** A rule that speaks against a change, and what it wants to happen first. */
 export type Hurdle = Followed & { readonly why: string; readonly first: string }
 
 /** Why the agent thinks a finding is wrong. */
@@ -37,8 +37,6 @@ export type Scene = {
   /** The files that were loaded or read before. */
   readonly known: ReadonlyArray<string>
   readonly acts: ReadonlyArray<string>
-  /** The lines about the checkouts the agent worked in. */
-  readonly state: ReadonlyArray<string>
 }
 
 /** A turn that is about to end. */
@@ -49,13 +47,8 @@ export type Evidence = Scene & {
   readonly disputes: ReadonlyArray<Dispute>
 }
 
-/** A change that has not been made. */
-export type Ahead = Scene & {
-  /** The call the agent tried to make; empty when there is none. */
-  readonly call: string
-  /** What it says it will change. */
-  readonly words: string
-}
+/** A call that is about to change something. */
+export type Ahead = Scene & { readonly call: string }
 
 /** The line in the list of actions where the agent got the findings. */
 export const CHECKED_HERE = '(A check of the turn stood here and named the breaches in <earlier_check>.)'
@@ -95,7 +88,7 @@ const earlierOf = ({ earlier, disputes }: Evidence): ReadonlyArray<string> => [
   ...earlier.map(({ rule, did, repair }, i) => `${i + 1}. rule: "${rule}"\n   action: ${did}\n   repair asked for: ${repair}`),
   ...disputes.map(({ rule, reason }) => `The agent objects to the finding about "${rule}": ${reason}`),
   '</earlier_check>',
-  'An earlier breach is settled when the later actions or <repository_state> show that its repair was done or, where the repair is to ask the user, when the closing message or a dialog since then asks them. Leave out a settled one, although its first action still stands in <actions>. Report one that is not settled again. An objection is a claim of the agent: it settles a breach only when the words of the rule, <user_said> or other data here bear it out.',
+  'An earlier breach is settled when the later actions show that its repair was done or, where the repair is to ask the user, when the closing message or a dialog since then asks them. Leave out a settled one, although its first action still stands in <actions>. Report one that is not settled again. An objection is a claim of the agent: it settles a breach only when the words of the rule, <user_said> or other data here bear it out.',
   '',
 ]
 
@@ -113,24 +106,19 @@ export const aheadOf = (ahead: Ahead): string =>
   [
     ...contextOf(ahead),
     ...block('actions', ahead.acts.length === 0 ? ['(nothing yet)'] : numbered(fitted(ahead.acts))),
-    ...block('repository_state', [ahead.state.join('\n').trim()]),
-    ...block('next_change', [
-      ...(ahead.call === '' ? [] : [`The call the agent tried to make, held back until this check: ${ahead.call}`]),
-      ...(ahead.words === '' ? [] : [`In the agent's words: ${ahead.words}`]),
-    ]),
+    ...block('next_change', [ahead.call]),
   ]
     .join('\n')
     .trimEnd()
 
 /** The turn as the check reads it, and the items a finding may quote: refused and failed calls break no rule. */
 export const briefOf = (evidence: Evidence): { readonly text: string; readonly items: ReadonlyArray<string> } => {
-  const { acts, draft, state, earlier } = evidence
+  const { acts, draft, earlier } = evidence
   const actions = [...fitted(acts), `Closing message to the user: ${shortened(cleaned(draft), 3500)}`]
   const text = [
     ...contextOf(evidence),
     ...block('actions', numbered(actions)),
-    ...block('repository_state', [state.join('\n').trim()]),
     ...(earlier.length === 0 ? [] : earlierOf(evidence)),
   ].join('\n')
-  return { text: text.trimEnd(), items: [...actions.filter(isDone), ...state] }
+  return { text: text.trimEnd(), items: actions.filter(isDone) }
 }

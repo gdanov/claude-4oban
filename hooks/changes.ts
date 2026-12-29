@@ -1,11 +1,11 @@
 import type { ToolCallArgs } from 'claude-code'
 
-import { commandsOf, type Words } from './load'
+import { commandsOf, redirectsOf, type Words } from './load'
 
 /** A call the plugin looks at: the ones that can change something, and reading a file. */
 export type WatchedCall = Extract<ToolCallArgs, { tool: 'Edit' | 'Write' | 'NotebookEdit' | 'Bash' | 'Agent' | 'Workflow' | 'Read' }>
 
-/** What tells a changing call from another; a call the model is still writing has it too. */
+/** What tells a changing call from another. */
 export type CallShape = {
   readonly tool: string
   readonly file_path?: string
@@ -14,8 +14,8 @@ export type CallShape = {
   readonly subagent_type?: string | undefined
 }
 
-/** `file` is undefined when the change is not about one file. */
-export type Change = { readonly file: string | undefined }
+/** `files` is empty when the call does not name what it changes. */
+export type Change = { readonly files: ReadonlyArray<string> }
 
 const absolute = (cwd: string, path: string): string => (path.startsWith('/') ? path : `${cwd}/${path}`)
 
@@ -36,14 +36,18 @@ const isInstall = ([name = '', ...args]: Words): boolean => {
 const isEditInPlace = ([name = '', ...args]: Words): boolean =>
   /^g?sed$/.test(name) && args.some(arg => /^(?:-[A-Za-z]*i|--in-place)/.test(arg))
 
+const FILE_COMMAND = /^(?:cp|mv|rm|tee|touch)$/
+
+const filesOf = (words: Words): ReadonlyArray<string> => {
+  const [name = '', ...args] = words
+  const named = args.filter(arg => !arg.startsWith('-'))
+  return isEditInPlace(words) || name === 'cp' ? named.slice(-1) : FILE_COMMAND.test(name) ? named : []
+}
+
 const shellChange = (command: string, cwd: string): Change | undefined => {
   const commands = commandsOf(command)
-  const edited = commands.find(isEditInPlace)?.at(-1)
-  return commands.some(words => isGitChange(words) || isInstall(words))
-    ? { file: undefined }
-    : edited === undefined
-      ? undefined
-      : { file: absolute(cwd, edited) }
+  const files = [...redirectsOf(command), ...commands.flatMap(filesOf)].map(file => absolute(cwd, file))
+  return commands.some(words => isGitChange(words) || isInstall(words)) ? { files: [] } : files.length === 0 ? undefined : { files }
 }
 
 const READ_ONLY_AGENTS: ReadonlyArray<string> = ['Explore', 'Plan', 'claude-code-guide']
@@ -58,24 +62,16 @@ export const changeOf = (e: CallShape, cwd: string): Change | undefined => {
     case 'Edit':
     case 'Write':
     case 'NotebookEdit':
-      return file === undefined ? undefined : { file: absolute(cwd, file) }
+      return file === undefined ? undefined : { files: [absolute(cwd, file)] }
     case 'Bash':
       return shellChange(e.command ?? '', cwd)
     case 'Agent':
-      return isReader(e.subagent_type) ? undefined : { file: undefined }
+      return isReader(e.subagent_type) ? undefined : { files: [] }
     case 'Workflow':
-      return { file: undefined }
+      return { files: [] }
     default:
       return undefined
   }
-}
-
-const FIELDS = ['file_path', 'notebook_path', 'command', 'subagent_type'] as const
-
-/** A call the model has written, with the fields that matter here. */
-export const shapeOf = (tool: string, input: unknown): CallShape => {
-  const given = new Map<string, unknown>(typeof input === 'object' && input !== null ? Object.entries(input) : [])
-  return { tool, ...Object.fromEntries(FIELDS.flatMap(name => (typeof given.get(name) === 'string' ? [[name, given.get(name)]] : []))) }
 }
 
 const MAX_LENGTH = 120

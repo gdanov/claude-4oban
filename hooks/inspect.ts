@@ -1,11 +1,10 @@
 import type { EngineInterface } from 'claude-code'
 
-import { folderOf, isDone, shortPath } from './acts'
+import { shortPath } from './acts'
 import { asked } from './ask'
 import { type Checked, checking, isAsked, isRaised, isSameBreach, isToAsk } from './breaches'
 import { type Act, type Breach, CHECKED_HERE, type Dispute, type Hurdle, type Note, type Scene } from './brief'
 import { bodyOf, type Checklist, checklistOf, type RuleText } from './demands'
-import { type Folder, folderLines, stateAt } from './folders'
 import { listOf } from './lists'
 import { off } from './off'
 import { errorText, isAbort, record } from './record'
@@ -14,11 +13,6 @@ import { brokenLine, CHECKING } from './texts'
 
 /** An instruction file, and what it is: rules for every project, rules for this one, or notes about the user. */
 export type LoadedFile = { readonly path: string; readonly content: string; readonly kind: 'shared' | 'project' | 'note' }
-
-/** What stood in the way of a change at the last look, and how much the user had said and the agent had done until then. */
-type Standing = { readonly hurdles: ReadonlyArray<Hurdle>; readonly heardAt: number; readonly doneAt: number }
-
-export const NOTHING_STANDS: Standing = { hurdles: [], heardAt: 0, doneAt: 0 }
 
 /** What the agent did in a turn, as the check of the rules needs it. */
 export type Work = {
@@ -30,11 +24,6 @@ export type Work = {
   isChanged: boolean
   /** The files the agent read. */
   reads: ReadonlyArray<string>
-  folders: ReadonlyArray<Folder>
-  /** The folders whose checkout has been looked up. */
-  visited: ReadonlyArray<string>
-  /** Settles when the state of the folder the turn began in is known. */
-  opening: Promise<void>
   /** The checks that gave an answer. */
   rounds: number
   /** Whether findings went to the agent. */
@@ -46,55 +35,30 @@ export type Work = {
   disputes: ReadonlyArray<Dispute>
   /** What dialogs asked the user since the first check, a text each. */
   raised: ReadonlyArray<string>
-  /** The last changing call that was refused until the questions are answered; empty when the agent changed something since. */
-  next: string
-  standing: Standing
+  /** What the rules said against the first change since the user last said something. */
+  hurdles: ReadonlyArray<Hurdle>
 }
-
-/** How often the user typed or picked something. */
-export const heardIn = (rows: ReadonlyArray<Row>): number => rows.filter(({ by }) => by !== 'agent').length
-
-/** How many calls of the turn have run. */
-export const doneIn = ({ acts }: Pick<Work, 'acts'>): number => acts.filter(({ line }) => isDone(line)).length
-
-/** Unlike any count, so that what stands is looked at again. */
-const UNLIKE = -1
 
 /**
  * The work of a turn that begins now; `heardBefore` is where the conversation
- * stood when the last one ended. What stands in the way of a change is taken
- * over from `last` unless the user began the turn.
+ * stood when the last one ended. What the rules said against a change is
+ * taken over from `last` unless the user began the turn.
  */
-export const newWork = (rows: ReadonlyArray<Row>, heardBefore: number, last?: Pick<Work, 'acts' | 'standing'>): Work => {
+export const newWork = (rows: ReadonlyArray<Row>, heardBefore: number, last?: Pick<Work, 'hurdles'>): Work => {
   const starter = rows.findIndex((row, i) => i >= heardBefore && row.by === 'user')
-  const isTakenOver = last !== undefined && starter < 0
   return {
     from: starter < 0 ? rows.length : starter,
     isStarted: starter >= 0,
     acts: [],
     isChanged: false,
     reads: [],
-    folders: [],
-    visited: [],
-    opening: Promise.resolve(),
     rounds: 0,
     isSentBack: false,
     pending: [],
     asked: [],
     disputes: [],
     raised: [],
-    next: '',
-    standing: isTakenOver ? { ...last.standing, doneAt: last.standing.doneAt === doneIn(last) ? 0 : UNLIKE } : NOTHING_STANDS,
-  }
-}
-
-/** Keeps the state of the checkout a folder is in, unless it is known; an empty folder is none. Never rejects. */
-export async function visit($: EngineInterface, work: Work, folder: string, isFromStart: boolean): Promise<void> {
-  const isKnown = folder === '' || work.visited.includes(folder)
-  work.visited = isKnown ? work.visited : [...work.visited, folder]
-  const state = isKnown ? undefined : await stateAt($, folder, work.folders.map(({ root }) => root))
-  if (state !== undefined && !work.folders.some(({ root }) => root === state.root)) {
-    work.folders = [...work.folders, { root: state.root, isLinked: state.isLinked, before: state.status, isFromStart }]
+    hurdles: starter < 0 ? (last?.hurdles ?? []) : [],
   }
 }
 
@@ -106,11 +70,6 @@ export async function whereabouts($: EngineInterface): Promise<{ readonly cwd: s
     await off($, 'rules', { event: 'rule', action: 'probe-failed', reason: errorText(err) })
     return { cwd: '', home: '' }
   }
-}
-
-/** Keeps the state the turn begins with. Never rejects. */
-export async function open($: EngineInterface, work: Work): Promise<void> {
-  await visit($, work, (await whereabouts($)).cwd, true)
 }
 
 /** What the plugin knows beside the turn itself. */
@@ -187,11 +146,7 @@ async function settle($: EngineInterface, work: Work, { breaches }: Checked, dra
 export const withoutList = (files: ReadonlyArray<LoadedFile>): number => files.filter(({ content, kind }) => kind !== 'note' && listOf(bodyOf(content)) === undefined).length
 
 /** What a check reads about the turn, when it is over or at a moment in it. */
-export async function sceneOf($: EngineInterface, work: Work, { files, notes, rows, reads }: View, home: string, isOver: boolean): Promise<Scene> {
-  await work.opening
-  const states = await Promise.all(
-    work.folders.map(async folder => folderLines(folder, (await stateAt($, folder.root, []))?.status ?? 'unknown', home, isOver)),
-  )
+export const sceneOf = (work: Work, { files, notes, rows, reads }: View, home: string, isOver: boolean): Scene => {
   const short = (path: string): string => shortPath(path, '', home)
   return {
     rows,
@@ -200,14 +155,13 @@ export async function sceneOf($: EngineInterface, work: Work, { files, notes, ro
     notes: [...files.filter(({ kind }) => kind === 'note'), ...notes].map(({ path, content }) => ({ path: short(path), content })),
     known: [...files.map(({ path }) => path), ...reads, ...(isOver ? [] : work.reads)].map(short),
     acts: work.acts.map(({ line }) => line),
-    state: states.flat(),
   }
 }
 
 async function check($: EngineInterface, work: Work, draft: string, view: View, list: Checklist, home: string): Promise<ReadonlyArray<Breach>> {
   work.isChanged = false
   $.ui.status(CHECKING)
-  const scene = await sceneOf($, work, view, home, true)
+  const scene = sceneOf(work, view, home, true)
   const started = Date.now()
   const { answer, failure } = await asked($, checking(list, { ...scene, draft, earlier: work.pending, disputes: weighed(work, work.disputes) }))
   $.ui.status(undefined)
@@ -249,11 +203,5 @@ export async function breachesIn($: EngineInterface, work: Work, draft: string, 
 }
 
 /** Whether a sentence asks the user something because a rule wants it asked. */
-export const isForRule = ({ asked: known, standing }: Work, sentence: string): boolean =>
-  [...known, ...standing.hurdles.map(({ rule, first }) => ({ rule, repair: first }))].some(wanted => isAsked(wanted, sentence))
-
-/** The folder whose state a call may change; empty for a call that changes no files of its own. */
-export const placeOf = (e: { readonly tool: string; readonly file_path?: unknown; readonly notebook_path?: unknown }, cwd: string): string => {
-  const file = e.tool === 'Edit' || e.tool === 'Write' ? e.file_path : e.tool === 'NotebookEdit' ? e.notebook_path : undefined
-  return typeof file === 'string' ? folderOf(file) : e.tool === 'Bash' ? cwd : ''
-}
+export const isForRule = ({ asked: known, hurdles }: Work, sentence: string): boolean =>
+  [...known, ...hurdles.map(({ rule, first }) => ({ rule, repair: first }))].some(wanted => isAsked(wanted, sentence))

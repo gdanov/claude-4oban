@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { isHeavy, LOAD_PROBE, overloadReason } from '../hooks/load'
+import { isHeavy } from '../hooks/load'
 
 const expectAll = (commands: ReadonlyArray<string>, heavy: boolean) =>
   expect(commands.filter(command => isHeavy(command) !== heavy)).toEqual([])
@@ -155,44 +155,3 @@ describe('isHeavy', () => {
     ))
 })
 
-describe('load probe', () => {
-  test('is one argv that asks for load and cores on both systems', () => {
-    expect(LOAD_PROBE[0]).toBe('sh')
-    expect(LOAD_PROBE.join(' ')).toContain('/proc/loadavg')
-    expect(LOAD_PROBE.join(' ')).toContain('vm.loadavg')
-    expect(LOAD_PROBE.join(' ')).toContain('_NPROCESSORS_ONLN')
-  })
-})
-
-describe('overloadReason', () => {
-  test('load at or below twice the cores passes', () => {
-    expect(overloadReason('0.10 0.20 0.30 1/100 5\n8\n')).toBeUndefined()
-    expect(overloadReason('16.00 20.00 30.00 1/100 5\n8\n')).toBeUndefined()
-    expect(overloadReason('{ 3.00 2.00 1.00 }\n10\n')).toBeUndefined()
-  })
-
-  test('unreadable output passes', () => {
-    expect(overloadReason('')).toBeUndefined()
-    expect(overloadReason('sh: not found')).toBeUndefined()
-    expect(overloadReason('99.0 1 1\n')).toBeUndefined()
-    expect(overloadReason('99.0 1 1\n0\n')).toBeUndefined()
-    expect(overloadReason('8\n')).toBeUndefined()
-  })
-
-  test('load above twice the cores is refused with the facts and the ways on', () => {
-    const reason = overloadReason('{ 45.50 40.00 30.00 }\n10\n') ?? ''
-
-    expect(reason).toContain('45.5')
-    expect(reason).toContain('10 cores')
-    expect(reason).toContain('slow down everything that runs here')
-    expect(reason).toContain('until')
-    expect(reason).toContain('background')
-    expect(reason).toContain('only the test files')
-    expect(reason).toContain('worker')
-    expect(reason).toContain('Do not retry')
-    expect(reason).toContain('script')
-  })
-
-  test('reads the Linux format', () =>
-    expect(overloadReason('33.01 1.00 1.00 9/500 12\n16\n')).toContain('33.01'))
-})

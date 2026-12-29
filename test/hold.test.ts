@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { calls, CHECK, claim, first, GATE, human, instruct, interrupt, paused, play, read, type Reply, request, says, start, textOf, world } from './world'
+import { calls, CHECK, first, human, instruct, interrupt, paused, play, read, type Reply, request, says, start, textOf, world } from './world'
 
 const TOOL = CHECK
 const GUESS = 'It is probably the font.'
@@ -288,10 +288,8 @@ describe('the tool of the closing check', () => {
     world(on)
     const provider = { plugin: '4oban', tier: 'user' } as const
 
-    for (const tool of [TOOL, GATE]) {
-      expect((await $.tool.offer({ tool, provider, for: 'list' })).isOffered).toBe(true)
-      expect((await $.tool.offer({ tool, provider, for: 'call' })).isOffered).toBe(true)
-    }
+    expect((await $.tool.offer({ tool: TOOL, provider, for: 'list' })).isOffered).toBe(true)
+    expect((await $.tool.offer({ tool: TOOL, provider, for: 'call' })).isOffered).toBe(true)
   })
 
   test('answers a call the model makes by itself in one line', async ($, on) => {
@@ -301,7 +299,7 @@ describe('the tool of the closing check', () => {
 
     expect(done.result).toBe('Nothing needs another look.')
     expect(done.context).toBeUndefined()
-    expect(seen.asked).toEqual([])
+    expect(seen.checked).toEqual([])
   })
 })
 
@@ -503,15 +501,13 @@ describe('the transcript', () => {
     return [await use.drawn(), await result.drawn()]
   }
 
-  for (const tool of [TOOL, GATE]) {
-    test(`shows nothing for ${tool} until it is expanded`, async ($, on) => {
-      world(on)
+  test('shows nothing for the closing check until it is expanded', async ($, on) => {
+    world(on)
 
-      expect(await drawn($, tool)).toEqual([EMPTY, EMPTY])
-      for (const part of await drawn($, tool, 'toolu_1', true)) expect(part).not.toMatchObject({ type: 'Box' })
-      for (const part of await drawn($, 'Read')) expect(part).not.toMatchObject({ type: 'Box' })
-    })
-  }
+    expect(await drawn($, TOOL)).toEqual([EMPTY, EMPTY])
+    for (const part of await drawn($, TOOL, 'toolu_1', true)) expect(part).not.toMatchObject({ type: 'Box' })
+    for (const part of await drawn($, 'Read')) expect(part).not.toMatchObject({ type: 'Box' })
+  })
 
   test('shows nothing for a returned question, and one that was asked', async ($, on) => {
     world(on)
