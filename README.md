@@ -1,5 +1,7 @@
 # 4oban
 
+<img src=".claude-plugin/icon.png" width="180" alt="The 4oban logo: a red-faced shepherd with a fleece hat and a huge moustache, roaring">
+
 A Claude Code plugin that makes the agent look again before it annoys you. It asks questions at three moments:
 
 - **With each of your messages.** Did you order a change? Have you seen a plan, or is nothing left for you to choose? What do your rules want to happen first?
