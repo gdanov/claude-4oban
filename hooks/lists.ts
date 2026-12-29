@@ -8,7 +8,6 @@ import { errorText, isAbort, record } from './record'
 type Text = { readonly path: string; readonly body: string }
 
 const MAX_WORKERS = 3
-/** The store takes 4 MiB in all; a list has a few kilobytes. */
 const MAX_KEPT = 300
 
 let lists: ReadonlyMap<string, ReadonlyArray<Demand>> = new Map()
@@ -25,16 +24,37 @@ async function made($: EngineInterface, { path, body }: Text): Promise<Answered<
   return first.failure === UNREADABLE ? asked($, listing(path, body)) : first
 }
 
-async function keep($: EngineInterface, key: string, list: ReadonlyArray<Demand>): Promise<void> {
-  await $.store.set(key, list)
-  const keys = (await $.store.keys()).filter(kept => kept.startsWith('list:'))
-  await Promise.all(keys.slice(0, Math.max(keys.length - MAX_KEPT, 0)).map(old => $.store.delete(old)))
+/** Not `$.store`: its folder can be mounted read-only where `~/.claude` itself is not. */
+async function folderOf($: EngineInterface): Promise<string> {
+  return `${await $.env.get('HOME')}/.claude/4oban/lists`
+}
+
+/** The list an earlier session kept; undefined when there is none, or none that can be read. */
+async function kept($: EngineInterface, { path, body }: Text): Promise<ReadonlyArray<Demand> | undefined> {
+  try {
+    const file = `${await folderOf($)}/${keyOf(body)}`
+    return (await $.fs.exists(file)) ? demandsIn(JSON.parse(await $.fs.read(file)), body) : undefined
+  } catch (err) {
+    await record($, { event: 'rule', action: 'read-failed', reason: `${errorText(err)}, for ${path}` })
+    return undefined
+  }
+}
+
+async function keep($: EngineInterface, { path, body }: Text, list: ReadonlyArray<Demand>): Promise<void> {
+  try {
+    const folder = await folderOf($)
+    await $.fs.write(`${folder}/${keyOf(body)}`, JSON.stringify(list))
+    const files = (await $.fs.list(folder)).filter(({ name }) => name.endsWith('.json')).toSorted((a, b) => b.mtimeMs - a.mtimeMs)
+    await Promise.all(files.slice(MAX_KEPT).map(({ name }) => $.fs.remove(`${folder}/${name}`)))
+  } catch (err) {
+    await off($, 'saving', { event: 'rule', action: 'save-failed', reason: `${errorText(err)}, for ${path}` })
+  }
 }
 
 async function make($: EngineInterface, text: Text): Promise<void> {
   const key = keyOf(text.body)
   try {
-    const stored = demandsIn(await $.store.get(key), text.body)
+    const stored = await kept($, text)
     const started = Date.now()
     const { answer, failure } = stored === undefined ? await made($, text) : { answer: stored, failure: undefined }
     if (answer !== undefined) lists = new Map([...lists, [key, answer]])
@@ -42,7 +62,7 @@ async function make($: EngineInterface, text: Text): Promise<void> {
     if (failure !== undefined) await off($, 'lists', { event: 'rule', action: 'list-failed', reason: `${failure}, for ${text.path}` })
     if (stored === undefined && answer !== undefined) {
       await record($, { event: 'rule', action: 'listed', file: text.path, demands: answer.length, ms: Date.now() - started })
-      await keep($, key, answer)
+      await keep($, text, answer)
     }
   } catch (err) {
     await off($, 'lists', { event: 'rule', action: 'list-failed', reason: `${errorText(err)}, for ${text.path}` })

@@ -448,19 +448,39 @@ describe('the lists of the rules', () => {
     expect(seen.kept.get(keyOf(DOORS))).toHaveLength(2)
   })
 
-  test('are at most 300 in the store, and nothing else is removed from it', async ($, on) => {
-    const old = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`list:old${i}`, []]))
-    const seen = world(on, setup({ stored: { other: 1, ...old } }))
+  test('are at most 300 in their folder: the oldest goes, and nothing else is removed', async ($, on) => {
+    const old = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`old${i}.json`, []]))
+    const seen = world(on, setup({ stored: { 'other.txt': 1, ...old } }))
     await painting($, seen)
 
-    const keys = [...seen.kept.keys()]
-    expect(keys).toHaveLength(301)
-    expect(keys).toContain('other')
-    expect(keys).toContain(keyOf(DOORS))
-    expect(keys).not.toContain('list:old0')
+    const names = [...seen.kept.keys()]
+    expect(names).toHaveLength(301)
+    expect(names).toContain('other.txt')
+    expect(names).toContain(keyOf(DOORS))
+    expect(names).not.toContain('old0.json')
   })
 
-  test('are taken from the store when an earlier session made them', async ($, on) => {
+  test('that cannot be saved are still used, and one line on screen says so', async ($, on) => {
+    const seen = world(on, setup({ saveFails: true, replies: [PAINT, says(DRAFT), says(FINAL)], checks: [[BROKEN]] }))
+    await painting($, seen, { [FILE]: DOORS, '/work/app/walls.md': `${KEEP} Walls.` })
+
+    expect(nudges(await play($))[0]).toContain(REPAIR)
+    expect(seen.checked[0]?.system).toContain('when: painting a door')
+    expect(seen.notices).toHaveLength(1)
+    expect(seen.notices[0]).toMatch(/^4oban: .*every session.*EROFS/)
+    expect(failures(seen).map(e => e['action'])).toEqual(['save-failed', 'save-failed'])
+  })
+
+  test('are made anew when their file is damaged', async ($, on) => {
+    const seen = world(on, setup({ stored: { [keyOf(DOORS)]: '[{"quo' } }))
+    await painting($, seen)
+
+    expect(seen.listed).toHaveLength(1)
+    expect(seen.kept.get(keyOf(DOORS))).toHaveLength(2)
+    expect(seen.notices).toEqual([])
+  })
+
+  test('are taken from their folder when an earlier session made them', async ($, on) => {
     const seen = world(on, setup({ stored: { [keyOf(DOORS)]: DEMANDS }, replies: [PAINT, says(DRAFT), says(FINAL)], checks: [[BROKEN]] }))
     await painting($, seen)
 

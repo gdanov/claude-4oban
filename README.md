@@ -29,7 +29,7 @@ You see     The export is slow because of the images: resizing them takes 41 of 
 
 - **Time and money.** About 4 seconds and $0.03 before the first change after a message, and about 8 seconds and $0.03 at the end of a turn that changed something, twice after a repair. At the end of each turn that used a tool the agent writes its message a second time. Closing messages appear when they are complete, they do not stream. The model calls use your session's own account and count towards its use.
 - **Sent to models.** Claude Haiku 5.5 gets up to 30,000 characters of the conversation, and your instruction files one at a time. Claude Sonnet 5.6 gets the rules in your instruction files, what you typed and picked, the notes Claude Code keeps about you, one line per tool call of the agent, `git status` and the closing message. The plugin opens no other connection.
-- **Written to disk.** A log per session in `~/.claude/4oban/`, and the rules found in your instruction files in the plugin's store in `~/.claude/plugins/store/`. Your prompts are not logged. The log does hold file paths, shell commands, sentences of the agent, its questions, rules from your instruction files and the models' reasons, and those can repeat your words. Nothing deletes the logs.
+- **Written to disk.** A log per session in `~/.claude/4oban/`, and the rules found in your instruction files in `~/.claude/4oban/lists/`. Your prompts are not logged. The log does hold file paths, shell commands, sentences of the agent, its questions, rules from your instruction files and the models' reasons, and those can repeat your words. Nothing deletes the logs.
 - **Keys.** What looks like a key, a token or a password is cut out of the texts before they are sent to a model, stored or logged. File paths and the lines of `git status` are sent as they are. A key is found by its shape, or by a name such as `password:`, `API_KEY=` or `--token` before it. Some get through: after `password:` a password of plain words or of fewer than 8 characters, a random string of 40 characters with no name before it, a UUID, a value in a table cell beside its name.
 
 ## What it needs
@@ -37,7 +37,7 @@ You see     The export is slow because of the images: resizing them takes 41 of 
 - **Claude Code.** Built and tested on 2.1.358. No other version has been tried.
 - **Instruction files with rules in them.** Without any, there is nothing to hold a change or a turn against. What remains is the check of order and plan, and the questions about the closing message.
 - **Somebody at the screen.** Do not use it in sessions nobody watches, such as loops, scheduled prompts and overnight runs. When one of your rules wants you asked, only your answer opens the way, and the work stops until you give it. That includes the cases in which the check is wrong.
-- **macOS or Linux, and English.** It needs `sh` and `git`. It has run in real sessions on macOS only. The habits it looks for are English words and phrases.
+- **macOS or Linux, and English.** It needs `sh` and `git`. It has run in real sessions on macOS; on Linux it has only been tried in short ones. The habits it looks for are English words and phrases.
 
 ## Install, pause, remove
 
@@ -74,7 +74,6 @@ Remove it, with its logs and its stored lists of rules:
 claude plugin uninstall 4oban@4oban-marketplace
 claude plugin marketplace remove 4oban-marketplace
 rm -r ~/.claude/4oban
-rm ~/.claude/plugins/store/4oban_*.json
 ```
 
 To try it in one session without installing it, clone the repository and start `claude --plugin-dir <path to the clone>`.
@@ -142,7 +141,7 @@ Medians of test runs, at API prices. Both checks of the rules cost more the long
 
 Where something that looks like a key, a token or a password was cut out, the models read `[redacted]`. Hashes of 32 or more hex characters and names of 48 characters or more in one piece are cut out too.
 
-The list of a file holds sentences of that file, word for word, and is kept across sessions. Until it is ready, each sentence of the file counts as a demand.
+The list of a file holds sentences of that file, word for word, and is kept across sessions, the newest 300 of them. Where `~/.claude` cannot be written, the lists are made anew in every session. Until a list is ready, each sentence of the file counts as a demand.
 
 ## Log
 

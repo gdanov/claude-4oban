@@ -40,8 +40,10 @@ export type Setup = {
   readonly checks?: ReadonlyArray<ReadonlyArray<Found> | string | NoAnswer>
   /** What the check before a change finds, one answer for each request, in order; nothing when they run out. */
   readonly stops?: ReadonlyArray<ReadonlyArray<Stop> | { readonly findings: ReadonlyArray<Stop>; readonly apply: ReadonlyArray<number | string> } | string | NoAnswer | Promise<ReadonlyArray<Stop>>>
-  /** What earlier sessions stored. */
+  /** The lists earlier sessions saved, by the name of their file; a string is the whole text of a file. */
   readonly stored?: Readonly<Record<string, unknown>>
+  /** Whether the folder of the lists can only be read. */
+  readonly saveFails?: boolean
   /** What git says about the checkout a path is in; undefined outside one, a string for what it complains about. */
   readonly folder?: (path: string) => { readonly root: string; readonly isLinked?: boolean; readonly status: string } | string | undefined
   /** What a call comes to when it does not simply run. */
@@ -89,7 +91,7 @@ export type Seen = {
   readonly checked: ModelCompleteInput[]
   /** The requests that check a change before it is made. */
   readonly foreseen: ModelCompleteInput[]
-  /** What the plugin's store holds. */
+  /** What the folder of the lists holds, by file name. */
   readonly kept: Map<string, unknown>
   /** The tools that reached the engine. */
   readonly ran: string[]
@@ -110,6 +112,10 @@ export type Seen = {
 const USAGE = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, model: 'm' }
 
 const answer = <T>(value: T) => ({ value })
+
+const LISTS = '/home/t/.claude/4oban/lists'
+/** The name of a file in the folder of the lists; empty for any other path. */
+const listAt = (path: string): string => (path.startsWith(`${LISTS}/`) ? path.slice(LISTS.length + 1) : '')
 
 const ruling = (no: string | undefined) => (no === undefined ? { reason: 'It fits.', answer: 'yes' } : { reason: no, answer: 'no' })
 
@@ -178,16 +184,20 @@ export const world = (on: On, setup: Setup = {}): Seen => {
   if (setup.appendFails === true) on('session.append', () => ({ deny: 'no rows here' }))
   on('session.id', () => (setup.isLost?.('session.id') === true ? { deny: 'no session' } : answer(setup.id?.() ?? 's1')))
   on('session.cwd', () => (setup.isLost?.('session.cwd') === true ? { deny: 'no folder' } : answer('/work/app')))
-  on('store.get', (_, e) => answer(seen.kept.get(e.key)))
-  on('store.set', (_, e) => {
-    seen.kept.set(e.key, e.value)
+  on('fs.exists', (_, e) => answer(seen.kept.has(listAt(e.path))))
+  on('fs.write', (_, e) => {
+    if (setup.saveFails === true || listAt(e.path) === '') return { deny: 'EROFS: read-only file system' }
+    seen.kept.set(listAt(e.path), JSON.parse(e.text))
     return answer(undefined)
   })
-  on('store.delete', (_, e) => {
-    seen.kept.delete(e.key)
+  on('fs.list', (_, e) => {
+    const files = [...seen.kept.keys()].map((name, i) => ({ name, kind: 'file' as const, size: 1, mtimeMs: i, isLink: false }))
+    return e.path === LISTS ? answer(files.toReversed()) : { deny: 'ENOENT' }
+  })
+  on('fs.remove', (_, e) => {
+    seen.kept.delete(listAt(e.path))
     return answer(undefined)
   })
-  on('store.keys', () => answer([...seen.kept.keys()]))
   const checks = [...(setup.checks ?? [])]
   const stops = [...(setup.stops ?? [])]
   const failed = ({ fails }: NoAnswer) =>
@@ -235,7 +245,8 @@ export const world = (on: On, setup: Setup = {}): Seen => {
   })
   on('tool.offer', (_, e) => ({ isOffered: setup.hidden?.includes(e.tool) !== true }))
   on('fs.read', (_, e) => {
-    const text = setup.disk?.[e.path]
+    const list = seen.kept.get(listAt(e.path))
+    const text = list === undefined ? setup.disk?.[e.path] : typeof list === 'string' ? list : JSON.stringify(list)
     return text === undefined ? { deny: 'ENOENT' } : answer(text)
   })
   on('prompt.context', (_, e) => ({ blocks: e.blocks }))

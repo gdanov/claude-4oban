@@ -200,6 +200,7 @@ export const OFF = {
   judge: 'an order and a plan were accepted without a second opinion',
   rules: 'broken rules may go unnoticed',
   lists: 'an instruction file is checked sentence by sentence, without a list of its demands',
+  saving: 'the lists of the demands in your instruction files cannot be saved and are made anew in every session',
   scripts: 'files changed by scripts are not noticed',
   load: 'heavy commands run without a look at the load of this machine',
 }

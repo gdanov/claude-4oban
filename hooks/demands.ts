@@ -31,10 +31,10 @@ const hashOf = (text: string): string => {
   return `${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}${text.length.toString(36)}`
 }
 
-const LIST = `list:${hashOf(LIST_PROMPT)}:`
+const LIST = hashOf(LIST_PROMPT)
 
-/** The name a text's list is stored under; another text, or another prompt for the lists, has another one. */
-export const keyOf = (body: string): string => `${LIST}${hashOf(body)}`
+/** The name of the file a text's list is kept in; another text, or another prompt for the lists, has another one. */
+export const keyOf = (body: string): string => `${LIST}-${hashOf(body)}.json`
 
 const norm = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ').trim()
 const bare = (s: string): string => norm(s).replace(/^([-*#>]+|\d+\.)\s+/, '')

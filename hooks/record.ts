@@ -44,7 +44,7 @@ export type Entry =
       /** What the agent did later in the turn: calls refused after it, and changing calls that ran. */
       readonly followed: { readonly again: number; readonly changes: number }
     }
-  | { readonly event: 'rule'; readonly action: 'list-failed' | 'check-failed' | 'probe-failed'; readonly reason: string }
+  | { readonly event: 'rule'; readonly action: 'list-failed' | 'read-failed' | 'save-failed' | 'check-failed' | 'probe-failed'; readonly reason: string }
   | { readonly event: 'rule'; readonly action: 'listed'; readonly file: string; readonly demands: number; readonly ms: number }
   | {
       readonly event: 'rule'
