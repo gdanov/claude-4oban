@@ -22,7 +22,7 @@ const painting = async ($: Engine, on: Parameters<typeof world>[0], setup: Setup
   return seen
 }
 
-const sent = ({ listed, checked, foreseen }: Seen) => JSON.stringify([listed, checked, foreseen])
+const sent = ({ heard, searched, listed, checked, foreseen }: Seen) => JSON.stringify([heard, searched, listed, checked, foreseen])
 const logged = ({ entries }: Seen) => JSON.stringify(entries)
 
 describe('a key in an instruction file', () => {
@@ -76,6 +76,7 @@ describe('a key is not logged', () => {
     await start($)
     await play($)
 
+    expect(sent(seen)).not.toContain(KEY)
     expect(logged(seen)).toContain('The code is probably [redacted].')
     expect(logged(seen)).not.toContain(KEY)
   })

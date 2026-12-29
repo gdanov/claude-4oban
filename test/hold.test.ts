@@ -11,6 +11,9 @@ const DRAFT = `${CLEAN} ${GUESS}`
 const CHECKED = 'The build passes. The font was missing and is back.'
 const READ = calls('Read', { file_path: '/a.ts' })
 
+const LOOKED = expect.stringContaining('checking the closing message')
+const RECHECKED = expect.stringContaining('rechecking')
+
 const texts = (rows: ReadonlyArray<{ message: { content: ReadonlyArray<unknown> } }>) => rows.map(row => JSON.stringify(row.message.content))
 const row = (text: string) => JSON.stringify([{ type: 'text', text }])
 
@@ -157,7 +160,7 @@ describe('what passes through', () => {
 
     expect(chunks).toMatchObject(reply.chunks)
     expect(result.stopReason).toBe('end_turn')
-    expect(seen.status).toEqual([])
+    expect(seen.status).toEqual([LOOKED, undefined])
   })
 
   test('the text before a tool call, as soon as the call begins', async ($, on) => {
@@ -243,19 +246,22 @@ describe('what the agent writes after the nudge', () => {
   })
 })
 
-describe('sentences about work that is running', () => {
+describe('whether something is still running', () => {
   const WAITING = "The print job is still running. I'll come back when it finishes."
-  const flaggedIn = async ($: Parameters<typeof play>[0], turnId: string) =>
-    (await play($, { turnId })).calls.some(c => c.told.includes('Open or offered'))
+  /** Whether the small model is told so with the closing message of a turn. */
+  const isTold = async ($: Parameters<typeof play>[0], seen: ReturnType<typeof world>, turnId: string) => {
+    await play($, { turnId })
+    return seen.searched.at(-1)?.prompt.includes('<still_running>')
+  }
 
-  test('are not flagged while an agent runs, and are once it has ended', async ($, on) => {
+  test('is said while an agent runs, and no longer once it has ended', async ($, on) => {
     const agents: ('running' | 'completed')[] = ['running']
-    world(on, { replies: [says(WAITING), says(WAITING), says(WAITING)], agents })
+    const seen = world(on, { replies: [says(WAITING), says(WAITING), says(WAITING), says(WAITING)], agents })
     await start($)
 
-    expect(await flaggedIn($, 'turn-1')).toBe(false)
+    expect(await isTold($, seen, 'turn-1')).toBe(true)
     agents[0] = 'completed'
-    expect(await flaggedIn($, 'turn-2')).toBe(true)
+    expect(await isTold($, seen, 'turn-2')).toBe(false)
   })
 
   const started: Readonly<Record<string, readonly [($: Parameters<typeof play>[0]) => Promise<unknown>, object]>> = {
@@ -264,18 +270,18 @@ describe('sentences about work that is running', () => {
     Monitor: [$ => $.tool.call({ tool: 'Monitor', command: 'x', description: 'd', timeout_ms: 1 }), { taskId: 'b7', timeoutMs: 1 }],
   }
   for (const [name, [run, result]] of Object.entries(started)) {
-    test(`are not flagged until the notice about the ${name} task`, async ($, on) => {
-      world(on, { replies: [says(WAITING), says(WAITING), says(WAITING)], results: { [name]: result } })
+    test(`is said until the notice about the ${name} task`, async ($, on) => {
+      const seen = world(on, { replies: [says(WAITING), says(WAITING), says(WAITING), says(WAITING)], results: { [name]: result } })
       await start($)
       await run($)
 
-      expect(await flaggedIn($, 'turn-1')).toBe(false)
+      expect(await isTold($, seen, 'turn-1')).toBe(true)
       await $.prompt.submit({ text: '<task-id>b7</task-id> completed', origin: { kind: 'task-notification' }, wait: false })
-      expect(await flaggedIn($, 'turn-2')).toBe(true)
+      expect(await isTold($, seen, 'turn-2')).toBe(false)
     })
   }
 
-  test('other habits are still flagged while something runs', async ($, on) => {
+  test('a message is still searched while something runs', async ($, on) => {
     world(on, { replies: [says(DRAFT), says(CHECKED)], agents: ['running'] })
     await start($)
 
@@ -396,7 +402,7 @@ describe('when something goes wrong', () => {
     await interrupt($)
 
     expect(texts(seen.rows())).toEqual([row(DRAFT)])
-    expect(seen.status).toEqual([expect.stringContaining('rechecking'), undefined])
+    expect(seen.status).toEqual([LOOKED, RECHECKED, undefined])
   })
 
   test('a turn that ends without a new message shows the held draft', async ($, on) => {
@@ -426,10 +432,10 @@ describe('the status line', () => {
     await start($)
 
     await play($, { steps: 2 })
-    expect(seen.status).toEqual([expect.stringContaining('rechecking')])
+    expect(seen.status).toEqual([LOOKED, RECHECKED])
     await play($, { index: 2 })
 
-    expect(seen.status).toEqual([expect.stringContaining('rechecking'), undefined])
+    expect(seen.status).toEqual([LOOKED, RECHECKED, undefined])
   })
 
   test('is cleared when the turn ends in an error', async ($, on) => {
@@ -439,7 +445,7 @@ describe('the status line', () => {
     await play($, { steps: 1 })
     await $.turn.complete({ turnId: 'turn-1', reason: 'error', answer: '', durationMs: 1, isAborted: false })
 
-    expect(seen.status).toEqual([expect.stringContaining('rechecking'), undefined])
+    expect(seen.status).toEqual([LOOKED, RECHECKED, undefined])
     expect(texts(seen.rows())).toHaveLength(1)
   })
 })
@@ -459,8 +465,8 @@ describe('the log', () => {
         toolCalls: 2,
         isSameText: false,
         sentences: [
-          { quote: PASSIVE, kinds: ['passive'], isKept: true },
           { quote: GUESS, kinds: ['guess'], isKept: false },
+          { quote: PASSIVE, kinds: ['passive'], isKept: true },
         ],
       },
     ])

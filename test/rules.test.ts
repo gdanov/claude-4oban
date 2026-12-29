@@ -14,8 +14,8 @@ const DEMANDS = [
 ]
 const PAINTED = 'Write: door.txt'
 const REPAIR = 'Take the paint off and ask the user.'
-const BROKEN = { demand: 1, action: PAINTED, why: 'Nobody was asked.', repair: REPAIR }
-const LOST = { demand: 2, action: PAINTED, why: 'The name is gone.', repair: 'Write the name on it again.' }
+const BROKEN = { demand: 1, action: PAINTED, why: 'Nobody was asked.', repair: REPAIR, ask: true }
+const LOST = { demand: 2, action: PAINTED, why: 'The name is gone.', repair: 'Write the name on it again.', ask: false }
 const PAINT = calls('Write', { file_path: '/work/app/door.txt' })
 const DRAFT = 'The door is red.'
 const FINAL = 'The door is as it was. Shall I paint it red, or leave it?'
@@ -308,7 +308,7 @@ describe('a message that already asks what the rule wants asked', () => {
   })
 
   test('is sent back when the repair is not to ask', async ($, on) => {
-    const seen = world(on, setup({ replies: [PAINT, says(ASKING), says(FINAL)], checks: [[{ ...BROKEN, repair: 'Take the paint off.' }]] }))
+    const seen = world(on, setup({ replies: [PAINT, says(ASKING), says(FINAL)], checks: [[{ ...BROKEN, repair: 'Take the paint off.', ask: false }]] }))
     await painting($, seen)
 
     expect(nudges(await play($))[0]).toContain('Repair: Take the paint off.')

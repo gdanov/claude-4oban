@@ -2,7 +2,7 @@ import type { EngineInterface } from 'claude-code'
 
 import { shortPath } from './acts'
 import { asked } from './ask'
-import { type Checked, checking, isAsked, isRaised, isSameBreach, isToAsk } from './breaches'
+import { type Checked, checking, isAsked, isRaised, isSameBreach } from './breaches'
 import { type Act, type Breach, CHECKED_HERE, type Dispute, type Hurdle, type Note, type Scene } from './brief'
 import { bodyOf, type Checklist, checklistOf, type RuleText } from './demands'
 import { listOf } from './lists'
@@ -98,7 +98,7 @@ const sameWords = (a: string, b: string): boolean => {
 export const weighed = ({ pending }: Pick<Work, 'pending'>, disputes: ReadonlyArray<Dispute>): ReadonlyArray<Dispute> =>
   disputes.filter(dispute => {
     const meant = pending.filter(({ rule }) => sameWords(rule, dispute.rule))
-    return (meant.length === 0 ? pending : meant).some(({ repair }) => !isToAsk(repair))
+    return (meant.length === 0 ? pending : meant).some(({ isToAsk }) => !isToAsk)
   })
 
 type Outcome = 'sent' | 'repaired' | 'disputed' | 'shown' | 'asked' | 'unchecked'
@@ -126,8 +126,8 @@ export async function leaveOpen($: EngineInterface, work: Work, isUnseen: boolea
 async function settle($: EngineInterface, work: Work, { breaches }: Checked, draft: string): Promise<ReadonlyArray<Breach>> {
   const round = work.rounds
   const isLast = work.isSentBack
-  const isUnasked = (breach: Breach) => isToAsk(breach.repair) && !isRaised(breach, draft, work.raised)
-  const isDisputed = ({ rule, repair }: Breach) => !isToAsk(repair) && work.disputes.some(d => sameWords(d.rule, rule))
+  const isUnasked = (breach: Breach) => breach.isToAsk && !isRaised(breach, draft, work.raised)
+  const isDisputed = ({ rule, isToAsk }: Breach) => !isToAsk && work.disputes.some(d => sameWords(d.rule, rule))
   const gone = work.pending.filter(old => !breaches.some(found => isSameBreach(found, old)))
   const settled = gone.filter(breach => !isUnasked(breach))
   const standing = [...breaches.filter(breach => !isAsked(breach, draft)), ...gone.filter(isUnasked)]
@@ -204,4 +204,4 @@ export async function breachesIn($: EngineInterface, work: Work, draft: string, 
 
 /** Whether a sentence asks the user something because a rule wants it asked. */
 export const isForRule = ({ asked: known, hurdles }: Work, sentence: string): boolean =>
-  [...known, ...hurdles.map(({ rule, first }) => ({ rule, repair: first }))].some(wanted => isAsked(wanted, sentence))
+  [...known, ...hurdles].some(wanted => isAsked(wanted, sentence))

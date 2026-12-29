@@ -1,10 +1,10 @@
 import type { EngineInterface, TurnCompleteInput, TurnStepChunk, TurnStepResult } from 'claude-code'
 
 import type { Breach } from './brief'
-import { type Finding, flagged, isSameText, isStillIn } from './detect'
+import { type Finding, isSameText, isStillIn } from './detect'
 import { isForRule, leaveOpen, newWork, type Work } from './inspect'
 import { errorText, record } from './record'
-import { CHECK_TOOL, HELD_TITLE, WORKING } from './texts'
+import { CHECK_TOOL, HELD_TITLE, READING, WORKING } from './texts'
 
 type Nudge = {
   readonly draft: string
@@ -82,7 +82,7 @@ export async function* holding(
   $: EngineInterface,
   turn: Turn,
   reply: AsyncIterator<TurnStepChunk, TurnStepResult>,
-  look: { readonly isWorking: () => Promise<boolean>; readonly breachesIn: (draft: string) => Promise<ReadonlyArray<Breach>> },
+  look: { readonly flaggedIn: (draft: string) => Promise<ReadonlyArray<Finding>>; readonly breachesIn: (draft: string) => Promise<ReadonlyArray<Breach>> },
 ): AsyncGenerator<TurnStepChunk, TurnStepResult> {
   const isRechecked = turn.nudges.length > 0
   const earlier = turn.asides
@@ -111,12 +111,13 @@ export async function* holding(
   const draft = textOf(turn.held)
   const stop = turn.held.findIndex(c => c.kind === 'stop')
   const isClosing = result.stopReason === 'end_turn' && stop >= 0 && draft.trim() !== ''
-  const breaches = isClosing ? await look.breachesIn(draft) : []
-  const flags = isClosing && !isRechecked ? flagged(draft, { isWorking: await look.isWorking() }) : []
+  const isFirst = isClosing && !isRechecked
+  if (isFirst) $.ui.status(READING)
+  const [breaches, flags] = await Promise.all([isClosing ? look.breachesIn(draft) : [], isFirst ? look.flaggedIn(draft) : []])
   const findings = flags.filter(({ quote }) => !isForRule(turn.work, quote))
   const isChecked = isClosing && (breaches.length > 0 || (!isRechecked && (turn.hasTools || findings.length > 0)))
+  if (isFirst || isChecked) $.ui.status(isChecked ? WORKING : undefined)
   if (isChecked) {
-    $.ui.status(WORKING)
     turn.nudges = [...turn.nudges, { draft, findings, breaches, isAgain: isRechecked, actions: listed(turn.actions), toolCalls: 0, isDelivered: false }]
     turn.asides = []
     turn.held = asCheck(turn, draft, stop)

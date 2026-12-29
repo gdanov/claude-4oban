@@ -36,7 +36,7 @@ const checkedIn = (reply: unknown, demands: ReadonlyArray<Placed>, items: Readon
     const did = text(f['action'])
     return demand === undefined || !isItem(did, items)
       ? []
-      : [{ rule: demand.quote, path: demand.path, did: flat(did).slice(0, MAX_ACTION), why: flat(text(f['why'])), repair: flat(text(f['repair'])) }]
+      : [{ rule: demand.quote, path: demand.path, did: flat(did).slice(0, MAX_ACTION), why: flat(text(f['why'])), repair: flat(text(f['repair'])), isToAsk: f['ask'] === true }]
   })
   return Array.isArray(findings) ? { breaches, dropped: findings.length - breaches.length } : undefined
 }
@@ -68,7 +68,7 @@ const foreseenIn = (reply: unknown, demands: ReadonlyArray<Placed>): Foreseen | 
   const numbers: unknown = isRecord(reply) ? reply['apply'] : undefined
   const hurdles = (Array.isArray(findings) ? findings : []).filter(isRecord).flatMap((f): ReadonlyArray<Hurdle> => {
     const demand = demandAt(f['demand'], demands)
-    return demand === undefined ? [] : [{ rule: demand.quote, path: demand.path, why: flat(text(f['why'])), first: flat(text(f['first'])) }]
+    return demand === undefined ? [] : [{ rule: demand.quote, path: demand.path, why: flat(text(f['why'])), first: flat(text(f['first'])), isToAsk: f['ask'] === true }]
   })
   const apply = (Array.isArray(numbers) ? numbers : []).flatMap((n: unknown) => demandAt(n, demands) ?? []).map(({ quote, path }) => ({ rule: quote, path }))
   return Array.isArray(findings) ? { hurdles, apply: apply.slice(0, MAX_APPLY), dropped: findings.length - hurdles.length } : undefined
@@ -81,19 +81,6 @@ export const foreseeing = (list: Checklist, ahead: Ahead): Question<Foreseen> =>
 /** Whether two findings are about the same breach: checks may name it under another rule. */
 export const isSameBreach = (a: Breach, b: Breach): boolean => (a.rule === b.rule && a.path === b.path) || norm(a.did) === norm(b.did)
 
-const NOT_ASKING = /\b(do not|don't|never|without) ask(ing)?\b|\b(user|them)\b[^.;,]{0,20}\bto ask\b/gi
-const ASKING = [
-  /\bask(ing)?\b/i,
-  /\b(user|them|their)\b[^.;]*\b(confirms?|approves?|(has|have) (confirmed|approved)|(is|are|be|been) asked)\b/i,
-  /\b(user|them|their)\b[^.;]*\b(confirmation|approval|permission|go-ahead)\b/i,
-  /\b(confirmation|approval|permission|go-ahead)\b[^.;]*\b(user|them)\b/i,
-  /\b(user's|their) (go|ok|okay|word|answer)\b/i,
-  /\bwait(ing)? for (the |an )?(user|them|answer)\b/i,
-]
-
-/** Whether the step a finding names is to ask the user something. */
-export const isToAsk = (step: string): boolean => ASKING.some(words => words.test(step.replace(NOT_ASKING, '')))
-
 const COMMON = ['about', 'after', 'again', 'agent', 'also', 'before', 'could', 'first', 'from', 'have', 'into', 'like', 'only', 'should', 'that', 'their', 'them', 'then', 'there', 'these', 'they', 'this', 'those', 'user', 'want', 'what', 'when', 'where', 'whether', 'which', 'will', 'with', 'without', 'would', 'your']
 
 const subjectsOf = (s: string): ReadonlySet<string> => new Set((s.toLowerCase().match(/\p{L}{4,}/gu) ?? []).filter(word => !COMMON.includes(word)))
@@ -105,9 +92,9 @@ const isAbout = (question: string, subjects: ReadonlySet<string>, shared: number
 
 const MIN_SHARED = 2
 
-/** Whether the repair of a breach is to ask the user, and the message asks them about what the rule names. */
-export const isAsked = ({ rule, repair }: Pick<Breach, 'rule' | 'repair'>, message: string): boolean =>
-  isToAsk(repair) && questionsIn(message).some(question => isAbout(question, subjectsOf(rule), MIN_SHARED))
+/** Whether a finding wants the user asked, and the message asks them about what the rule names. */
+export const isAsked = ({ rule, isToAsk }: Pick<Breach, 'rule' | 'isToAsk'>, message: string): boolean =>
+  isToAsk && questionsIn(message).some(question => isAbout(question, subjectsOf(rule), MIN_SHARED))
 
 /** Whether the message or a dialog asks about anything the finding names. Enough only for a finding the check has dropped. */
 export const isRaised = ({ rule, repair }: Pick<Breach, 'rule' | 'repair'>, message: string, dialogs: ReadonlyArray<string>): boolean =>

@@ -14,9 +14,9 @@ const DEMANDS = [
 ]
 const FIRST = 'Ask the user which colour they want.'
 const WHY = 'They named no colour.'
-const STOP = { demand: 1, why: WHY, first: FIRST }
+const STOP = { demand: 1, why: WHY, first: FIRST, ask: true }
 const COPY = 'Copy what is written on the door.'
-const LOSS = { demand: 2, why: 'There is a name on it.', first: COPY }
+const LOSS = { demand: 2, why: 'There is a name on it.', first: COPY, ask: false }
 const ORDER = 'paint the door'
 const DOOR = '/work/app/door.txt'
 
@@ -55,7 +55,7 @@ describe('a rule that speaks against the first change', () => {
     expect(wanted.filter(words => !told(done).includes(words))).toEqual([])
     expect(rule(seen, 'named')).toMatchObject([{ rule: ASK, file: SHORT, change: 'Write: door.txt', why: WHY, first: FIRST }])
     expect(rule(seen, 'foreseen')).toMatchObject([{ demands: 2, withoutList: 0, found: 1, dropped: 0 }])
-    expect(seen.status).toEqual([expect.stringContaining('checking the change'), undefined])
+    expect(seen.status.slice(-2)).toEqual([expect.stringContaining('checking the change'), undefined])
   })
 
   test('is named when the change is a redirect in a command', async ($, on) => {
@@ -75,6 +75,17 @@ describe('a rule that speaks against the first change', () => {
 
     expect(text).toContain(COPY)
     expect(text).not.toContain('ask them now')
+  })
+
+  test('is said to need a question only when the check says so in plain yes or no, whatever its words', async ($, on) => {
+    const seen = world(on, setup({ stops: [[{ ...STOP, ask: undefined }], [{ ...STOP, ask: 'no' }], [{ ...LOSS, ask: true }]] }))
+    await painting($, seen)
+
+    expect(told(await write($))).not.toContain('ask them now')
+    await human($, ORDER)
+    expect(told(await write($))).not.toContain('ask them now')
+    await human($, ORDER)
+    expect(told(await write($))).toContain('ask them now')
   })
 
   test('is looked for once after each message of the user, for calls made together too', async ($, on) => {
@@ -218,7 +229,7 @@ describe('what the check of the first change reads', () => {
   test('has the question of the agent beside the message that started the turn, however long that is', async ($, on) => {
     const question = 'The hinge squeaks. Which colour do you want?'
     const long = 'paint the door so that it stops squeaking, one coat on the outside will do for this summer'
-    const seen = world(on, setup({ replies: [says(question), says(question), calls('Write', { file_path: DOOR })] }))
+    const seen = world(on, setup({ replies: [says(question), calls('Write', { file_path: DOOR })] }))
     await painting($, seen, 'why does the door squeak?')
     await play($)
     await human($, long)

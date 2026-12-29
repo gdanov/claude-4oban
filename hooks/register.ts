@@ -1,19 +1,18 @@
 import type { EngineInterface, HookFailure, PromptOrigin, Register, ToolCallInput } from 'claude-code'
 
 import { actLine, filesNamed, folderOf, isChanging, markOf } from './acts'
-import { isToAsk } from './breaches'
 import type { Dispute, Followed, Hurdle, Note } from './brief'
 import { actionOf, type CallShape, changeOf, isReader } from './changes'
 import { flat } from './clean'
+import { flaggedIn } from './detect'
 import { areFree } from './free'
+import { hear } from './hear'
 import { endTurn, holding, newTurn, release, unseenIn } from './hold'
 import { hurdlesOf } from './hurdles'
 import { breachesIn, type LoadedFile, newWork, rulesIn, type View, weighed, whereabouts } from './inspect'
 import { makeLists } from './lists'
 import { isHeavy } from './load'
-import { moodOf } from './mood'
 import { off } from './off'
-import { orderIn } from './order'
 import { errorText, flush, record } from './record'
 import { isWorking, taskIn } from './running'
 import { answersIn, planIn, type Row, saidInRefusal, talkIn } from './talk'
@@ -185,14 +184,16 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     await follow($)
     const isTypedByPerson = isPerson(e.origin) && e.isMeta !== true
-    const mood = isTypedByPerson && e.command === undefined ? moodOf(e.text) : 'calm'
     if (e.origin.kind === 'task-notification') tasks = tasks.filter(id => !e.text.includes(id))
     if (isTypedByPerson) {
       heard([{ by: 'user', text: e.text }])
       isFirstDue = true
-      await record($, { event: 'prompt', action: 'logged', mood })
     }
-    const added = [...(mood === 'calm' ? [] : [MOOD_CONTEXT[mood]]), ...(isTypedByPerson && !isPlanMode ? [startText(orderIn(e.text))] : [])]
+    const started = Date.now()
+    const said = isTypedByPerson && e.command === undefined ? await hear($, e.text, rows) : undefined
+    if (isTypedByPerson) await record($, { event: 'prompt', action: 'logged', ...(said === undefined ? {} : { ...said, ms: Date.now() - started }) })
+    const isNoted = said !== undefined && said.mood !== 'calm'
+    const added = [...(isNoted ? [MOOD_CONTEXT[said.mood]] : []), ...(isTypedByPerson && !isPlanMode ? [startText(said?.asks)] : [])]
     return next(added.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...added] })
   }).catch(async ($, e, next) => {
     await off($, 'start', { event: 'prompt', action: 'nudge-failed', reason: failureText(next.error) })
@@ -211,7 +212,7 @@ export const register: Register = on => {
       await off($, 'check', { event: 'nudge', action: 'check-refused', reason: 'the engine did not run the made-up call' })
     }
     const look = {
-      isWorking: () => isWorking($, tasks),
+      flaggedIn: async (draft: string) => flaggedIn($, draft, rows, await isWorking($, tasks)),
       breachesIn: (draft: string) => breachesIn($, turn.work, draft, view()),
     }
     const result = yield* isMain && isCheckReady ? holding($, turn, next(e), look) : next(e)
@@ -307,7 +308,7 @@ export const register: Register = on => {
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     const isWatched = e.agentId === undefined && !isPlanMode
     // A question that a rule wants asked goes to the user at once.
-    const isWanted = turn.work.hurdles.length > 0 || turn.work.pending.some(({ repair }) => isToAsk(repair))
+    const isWanted = turn.work.hurdles.length > 0 || turn.work.pending.some(({ isToAsk }) => isToAsk)
     const isReturned = isWatched && !turn.isQuestionReturned && !isWanted
     if (isReturned) {
       turn.isQuestionReturned = true

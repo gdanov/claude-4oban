@@ -2,14 +2,21 @@ import type { EngineInterface, TurnCompleteInput } from 'claude-code'
 
 import { redacted } from './clean'
 import type { Finding } from './detect'
-import type { Mood } from './mood'
+import type { Mood, Order } from './hear'
 
 type Ending = TurnCompleteInput['reason']
 
 /** One line of the session's log file. */
 export type Entry =
-  | { readonly event: 'prompt'; readonly action: 'logged'; readonly mood: Mood }
-  | { readonly event: 'prompt'; readonly action: 'nudge-failed' | 'read-failed'; readonly reason: string }
+  | {
+      readonly event: 'prompt'
+      readonly action: 'logged'
+      /** Absent when the model gave no answer, and for a slash command. */
+      readonly mood?: Mood
+      readonly asks?: Order
+      readonly ms?: number
+    }
+  | { readonly event: 'prompt'; readonly action: 'nudge-failed' | 'read-failed' | 'hear-failed'; readonly reason: string }
   | { readonly event: 'bash'; readonly action: 'reminded' }
   | { readonly event: 'question'; readonly action: 'returned' | 'asked'; readonly sentences: ReadonlyArray<{ readonly quote: string }> }
   | { readonly event: 'rule'; readonly action: 'list-failed' | 'read-failed' | 'save-failed' | 'check-failed' | 'probe-failed'; readonly reason: string }
@@ -65,7 +72,7 @@ export type Entry =
       /** What the agent said against it. */
       readonly reason?: string
     }
-  | { readonly event: 'nudge'; readonly action: 'hold-failed' | 'register-failed' | 'show-failed' | 'probe-failed' | 'check-refused'; readonly reason: string }
+  | { readonly event: 'nudge'; readonly action: 'hold-failed' | 'register-failed' | 'show-failed' | 'probe-failed' | 'flag-failed' | 'check-refused'; readonly reason: string }
   | {
       readonly event: 'nudge'
       /** How the turn ended. */

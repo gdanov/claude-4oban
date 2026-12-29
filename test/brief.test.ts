@@ -189,7 +189,7 @@ describe('a demand that is part of a bullet or a paragraph', () => {
 })
 
 test('a breach is the same under another rule when the action is, and with another action when the rule is', () => {
-  const breach: Breach = { rule: 'r', path: 'p', did: 'Edit: a', why: '', repair: '' }
+  const breach: Breach = { rule: 'r', path: 'p', did: 'Edit: a', why: '', repair: '', isToAsk: false }
   expect(isSameBreach(breach, { ...breach, rule: 'other' })).toBe(true)
   expect(isSameBreach(breach, { ...breach, did: 'Edit: b' })).toBe(true)
   expect(isSameBreach(breach, { ...breach, did: 'Edit: b', path: 'q' })).toBe(false)

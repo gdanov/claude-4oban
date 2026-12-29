@@ -11,13 +11,20 @@ export type Breach = {
   readonly did: string
   readonly why: string
   readonly repair: string
+  /** Whether the repair is to ask the user something. */
+  readonly isToAsk: boolean
 }
 
 /** A rule the agent has to follow. */
 export type Followed = Pick<Breach, 'rule' | 'path'>
 
 /** A rule that speaks against a change, and what it wants to happen first. */
-export type Hurdle = Followed & { readonly why: string; readonly first: string }
+export type Hurdle = Followed & {
+  readonly why: string
+  readonly first: string
+  /** Whether that is to ask the user something. */
+  readonly isToAsk: boolean
+}
 
 /** Why the agent thinks a finding is wrong. */
 export type Dispute = { readonly rule: string; readonly reason: string }

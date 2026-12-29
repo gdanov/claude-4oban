@@ -2,25 +2,25 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { aheadOf, briefOf } from '../hooks/brief'
 import { KINDS } from '../hooks/detect'
-import { BEFORE_PROMPT, CHECK_PROMPT, LIST_PROMPT } from '../hooks/prompts'
+import { BEFORE_PROMPT, CHECK_PROMPT, FLAG_PROMPT, HEAR_PROMPT, LIST_PROMPT } from '../hooks/prompts'
 import * as texts from '../hooks/texts'
 
 /** Words that rule files often hold. The plugin points to the files and repeats none of them. */
 const RULE_WORDS = ['main', 'master', 'worktree', 'git', 'origin', 'commit', 'push', 'merge', 'rebase', 'stash', 'reset', 'restore', 'deploy', 'release', 'production', 'staging', 'npm', 'Docker', 'TypeScript', 'Python', 'lint', 'indent', 'emoji']
 
 const found = KINDS.map(kind => ({ quote: 'x', kinds: [kind] }))
-const HURDLE = { rule: 'q', path: '/r/a.md', why: 'w', first: 'f' }
-const BREACH = { rule: 'q', path: '/r/a.md', did: 'Edit: a.ts', why: 'w', repair: 'r' }
-const TO_ASK = { ...BREACH, repair: 'Ask the user.' }
+const HURDLE = { rule: 'q', path: '/r/a.md', why: 'w', first: 'f', isToAsk: false }
+const BREACH = { rule: 'q', path: '/r/a.md', did: 'Edit: a.ts', why: 'w', repair: 'r', isToAsk: false }
+const TO_ASK = { ...BREACH, isToAsk: true }
 const LOOK = { found: [], actions: [], breaches: [], isAgain: false }
 const rows = [{ by: 'user' as const, text: 'go' }, { by: 'dialog' as const, question: 'Where?', options: [], text: 'Here' }]
 const said = {
   ...texts.MOOD_CONTEXT,
-  start: texts.startText('other'),
+  start: texts.startText('work'),
   'start after a question': texts.startText('answer'),
   'start after a go': texts.startText('go'),
   'a rule against a change': texts.hurdlesText([HURDLE]),
-  'a rule that wants a question': texts.hurdlesText([{ ...HURDLE, first: 'Ask the user.' }]),
+  'a rule that wants a question': texts.hurdlesText([{ ...HURDLE, isToAsk: true }]),
   'for a subagent': texts.agentText([HURDLE]),
   nudge: texts.nudgeText({ ...LOOK, found, actions: ['changed /a.ts'] }),
   'nudge with rules': texts.nudgeText({ ...LOOK, found, breaches: [BREACH] }),
@@ -32,10 +32,12 @@ const said = {
   'the check of a turn': CHECK_PROMPT,
   'the check of the first change': BEFORE_PROMPT,
   'the list of a file': LIST_PROMPT,
+  'how a message sounds': HEAR_PROMPT,
+  'the search of a closing message': FLAG_PROMPT,
   question: texts.QUESTION_RETURNED,
   'a part is off': Object.values(texts.OFF).join(' '),
   tool: [JSON.stringify(texts.CHECK_SPEC), texts.NOT_SHOWN, texts.NOTHING_FOUND, texts.NOTED, texts.ONLY_ASKING].join(' '),
-  rows: [texts.WORKING, texts.CHECKING, texts.LOOKING_AHEAD, texts.HELD_TITLE, texts.brokenLine(BREACH)].join(' '),
+  rows: [texts.HEARING, texts.READING, texts.WORKING, texts.CHECKING, texts.LOOKING_AHEAD, texts.HELD_TITLE, texts.brokenLine(BREACH)].join(' '),
   'heavy command': texts.HEAVY,
 }
 

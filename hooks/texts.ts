@@ -1,15 +1,13 @@
-import { isToAsk } from './breaches'
 import type { Breach, Followed, Hurdle } from './brief'
 import type { Finding, Kind } from './detect'
-import type { Mood } from './mood'
-import type { Order } from './order'
+import type { Mood, Order } from './hear'
 
 export const CHECK_TOOL = 'mcp__4oban__closing_check'
 
 /** What the agent reads beside a prompt in that mood. */
 export const MOOD_CONTEXT: Readonly<Record<Exclude<Mood, 'calm'>, string>> = {
-  angry:
-    'The user is angry. Start with the fix or the fact. Do the thing now: no apology, no repeating the complaint, no plan recital, no defence, and no question unless the step is one the user reserves for themselves. Check with your tools before you claim anything.',
+  annoyed:
+    'The user sounds annoyed. Start with the fix or the fact. Do the thing now: no apology, no repeating the complaint, no plan recital, no defence, and no question unless the step is one the user reserves for themselves. Check with your tools before you claim anything.',
   confused:
     'The user did not understand. Explain the words they quoted or asked about in at most four plain sentences and say what it means for them. Define each name at first use. Introduce no new label, code or abbreviation. No headings or tables. If the prompt also asks for work, do that too.',
 }
@@ -26,8 +24,8 @@ const ORDERED = 'Do their words order it? If they only ask something or want an 
 const PLANNED = 'Have they seen your plan, or is nothing left for them to choose? If neither, show a short plan first, with the choices you made for them, and stop.'
 const RULED = 'What do their rules want to happen first? Do that first. If it is to ask them, ask and wait.'
 
-/** What the agent reads beside a message of the user. */
-export const startText = (order: Order): string =>
+/** What the agent reads beside a message of the user; all the questions when nobody knows what it wants. */
+export const startText = (order: Order | undefined): string =>
   [
     ...(order === 'answer' ? ['This message reads like a question or a request for analysis.'] : []),
     'Before your first change after this message, ask yourself:',
@@ -43,7 +41,7 @@ export const hurdlesText = (hurdles: ReadonlyArray<Hurdle>): string =>
     "These of the user's rules speak against this change:",
     ...hurdles.map(hurdleLine),
     'Put that right now, before you change anything else, in the way the rule says and without losing work.',
-    ...(hurdles.some(({ first }) => isToAsk(first)) ? ['If it is to ask the user, ask them now, in your message or in a dialog, and wait for their answer. Do not recommend the option their rule speaks against.'] : []),
+    ...(hurdles.some(({ isToAsk }) => isToAsk) ? ['If it is to ask the user, ask them now, in your message or in a dialog, and wait for their answer. Do not recommend the option their rule speaks against.'] : []),
     `Do not mention this check to the user. ${NO_PERMISSION}`,
   ].join('\n')
 
@@ -98,7 +96,7 @@ export type Look = {
 }
 
 const brokenIntro = (breaches: ReadonlyArray<Breach>): string => {
-  const wantAsking = breaches.filter(({ repair }) => isToAsk(repair)).length
+  const wantAsking = breaches.filter(({ isToAsk }) => isToAsk).length
   return [
     "A check of this turn found these of the user's rules broken. Repair each one now, in the way the rule says and without losing work.",
     ...(wantAsking === 0 ? [] : ['If the repair is to ask the user, only asking settles it: in your message or in a dialog.']),
@@ -134,6 +132,8 @@ export const nudgeText = (look: Look): string =>
 
 export const QUESTION_RETURNED = `The user has not seen this question yet. What the conversation, their rules or the code settle, decide yourself. What stays a matter of their taste goes into the plan as your choice, named, so they can object. If only they can know it, or a rule of theirs wants it asked, ask again and they will see it. ${NO_PERMISSION}`
 
+export const HEARING = 'reading your message'
+export const READING = 'checking the closing message'
 export const WORKING = 'the agent is rechecking its answer'
 export const CHECKING = 'checking the turn against your rules'
 export const LOOKING_AHEAD = 'checking the change against your rules'
@@ -147,6 +147,8 @@ export const HELD_TITLE = 'Stopped before this message was shown:'
 export const OFF = {
   check: 'closing messages go out unchecked',
   start: 'your messages reach the agent without the questions that go with them',
+  mood: 'the agent is not told how your message sounds and what it asks for',
+  habits: 'guesses, work left to you and open offers may go unnoticed in closing messages',
   rules: 'broken rules may go unnoticed',
   lists: 'an instruction file is checked sentence by sentence, without a list of its demands',
   saving: 'the lists of the demands in your instruction files cannot be saved and are made anew in every session',

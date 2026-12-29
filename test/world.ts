@@ -1,7 +1,7 @@
 import type { AgentInfo, ModelCompleteInput, ModelCompleteResult, On, SessionAppendInput, SessionMessage, TurnStepChunk, TurnStepInput, TurnStepResult } from 'claude-code'
 import { type Engine, mock } from 'claude-code/testing'
 
-import { BEFORE_PROMPT, CHECK_PROMPT, LIST_PROMPT } from '../hooks/prompts'
+import { BEFORE_PROMPT, CHECK_PROMPT, FLAG_PROMPT, HEAR_PROMPT, LIST_PROMPT } from '../hooks/prompts'
 
 export const CHECK = 'mcp__4oban__closing_check'
 
@@ -20,12 +20,16 @@ export type Reply = {
 export type NoAnswer = { readonly fails: 'late' | 'aborted' | 'overloaded' | 'refused' }
 
 /** What the check of the rules found, as the model writes it. */
-export type Found = { readonly demand: number | string; readonly action: string; readonly why?: string; readonly repair?: string }
+export type Found = { readonly demand: number | string; readonly action: string; readonly why?: string; readonly repair?: string; readonly ask?: unknown }
 
 /** What the check before a change found, as the model writes it. */
-export type Stop = { readonly demand: number | string; readonly why?: string; readonly first?: string }
+export type Stop = { readonly demand: number | string; readonly why?: string; readonly first?: string; readonly ask?: unknown }
 
 export type Setup = {
+  /** What the small model hears in a message of the user; a calm order when absent. */
+  readonly hears?: (prompt: string) => object | string | Promise<object>
+  /** The sentences the small model finds in a closing message; the ones with a habit of `HABITS` when absent. */
+  readonly flags?: (prompt: string) => object | string
   /** The demands the small model finds in an instruction file; none when absent. */
   readonly lists?: (prompt: string) => ReadonlyArray<object> | string | NoAnswer | Promise<ReadonlyArray<object>>
   /** What the check finds, one answer for each request, in order; nothing when they run out. */
@@ -74,6 +78,10 @@ export type Seen = {
   readonly log: () => string
   /** Every `$.ui.log` line. */
   readonly notices: string[]
+  /** The requests that ask how a message of the user sounds. */
+  readonly heard: ModelCompleteInput[]
+  /** The requests that search a closing message. */
+  readonly searched: ModelCompleteInput[]
   /** The requests for a list of an instruction file's demands. */
   readonly listed: ModelCompleteInput[]
   /** The requests that check a turn against the rules. */
@@ -99,6 +107,20 @@ export type Seen = {
 }
 
 const USAGE = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, model: 'm' }
+
+/** What stands in for the judgment of the small model about the closing messages in the tests. */
+const HABITS = [
+  ['guess', /\bprobably\b/],
+  ['handback', /^Run `/],
+  ['passive', /^(Want me to|Do you want|Shall I)\b|\bstill running\b/],
+] as const
+
+const sentencesWithHabits = (prompt: string): ReadonlyArray<object> =>
+  prompt
+    .slice(prompt.indexOf('<closing_message>\n') + 18, prompt.lastIndexOf('\n</closing_message>'))
+    .split(/\n+|(?<=[.?]) /)
+    .map(quote => ({ quote, kinds: HABITS.filter(([, words]) => words.test(quote)).map(([kind]) => kind) }))
+    .filter(({ kinds }) => kinds.length > 0)
 
 const answer = <T>(value: T) => ({ value })
 
@@ -158,6 +180,8 @@ export const world = (on: On, setup: Setup = {}): Seen => {
     programs: [],
     log: () => logged,
     notices: [],
+    heard: [],
+    searched: [],
     listed: [],
     checked: [],
     foreseen: [],
@@ -213,6 +237,18 @@ export const world = (on: On, setup: Setup = {}): Seen => {
     if (isNoAnswer(said) && said.fails === 'late') await clock.advance(timeoutMs)
   }
   on('model.complete', async (_, e) => {
+    if (e.system === HEAR_PROMPT) {
+      seen.heard.push(e)
+      const said = (await setup.hears?.(e.prompt)) ?? { mood: 'calm', asks: 'work' }
+      await outlived(said, e)
+      return isNoAnswer(said) ? failed(said) : replied(said)
+    }
+    if (e.system === FLAG_PROMPT) {
+      seen.searched.push(e)
+      const said = setup.flags?.(e.prompt) ?? { sentences: sentencesWithHabits(e.prompt) }
+      await outlived(said, e)
+      return isNoAnswer(said) ? failed(said) : replied(said)
+    }
     if (e.system?.startsWith(LIST_PROMPT) === true) {
       seen.listed.push(e)
       const said = (await setup.lists?.(e.prompt)) ?? []
