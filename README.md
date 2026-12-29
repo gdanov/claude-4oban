@@ -150,8 +150,8 @@ One JSON-lines file per session: `~/.claude/4oban/<sessionId>.jsonl`. Each line 
 
 - `prompt`: the mood read from a prompt, not the prompt.
 - `start`: changes that were refused, let through, or made by a script, with the reasons of the model.
-- `rule`: each check, how long it took, and each finding with the rule, the action and what came of it.
-- `nudge` and `question`: the flagged sentences of a held message, whether the new one still has them, and the questions that were returned.
+- `rule`: each list of demands that was made, with its file; each check, how long it took, and each finding with the rule, the action and what came of it.
+- `nudge` and `question`: the flagged sentences of a held message, whether the new one still has them, and the questions of each dialog, returned to the agent or shown to you.
 - `bash`: heavy commands that were refused.
 
 An action that ends in `-failed`, and `check-refused`, mean that a part of the plugin did not work, with the `reason`.
