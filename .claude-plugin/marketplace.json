@@ -1,0 +1,14 @@
+{
+  "name": "4oban-marketplace",
+  "description": "One plugin: 4oban makes the agent look again before its first change and before you see its message.",
+  "owner": {
+    "name": "gdanov"
+  },
+  "plugins": [
+    {
+      "name": "4oban",
+      "source": "./",
+      "description": "Makes the agent look again before it annoys you. Refuses its first change until it has quoted your order and an approved plan and none of your rules stands in the way. Holds its closing message back once to have guesses checked, open work finished and broken rules repaired. Reads the rules from your instruction files. Makes model calls of its own."
+    }
+  ]
+}

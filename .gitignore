@@ -1,0 +1,16 @@
+node_modules/
+.temp/
+.DS_Store
+*.log
+
+# secrets and local config
+secrets/
+.env*
+!.env.example
+!.envrc.example
+*.dev.local
+*.local.*
+.dev.vars
+
+# written by Claude Code when it loads the plugin; names the tools connected on this machine
+.claude-plugin/types/

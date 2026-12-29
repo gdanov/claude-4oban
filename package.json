@@ -1,0 +1,14 @@
+{
+  "name": "4oban",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://github.com/gdanov/claude-4oban",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gdanov/claude-4oban.git"
+  },
+  "scripts": {
+    "gate": "claude plugin validate . && claude plugin test . && bunx --bun tsc@5.6.3 -p tsconfig.json"
+  }
+}
