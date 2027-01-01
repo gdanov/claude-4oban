@@ -55,6 +55,8 @@ export type Entry =
       readonly found: number
       /** Findings that named a rule or an action that does not exist. */
       readonly dropped: number
+      /** The tokens the conversation took up; absent until the first request tells. */
+      readonly size?: number
     }
   | {
       readonly event: 'rule'
@@ -84,6 +86,47 @@ export type Entry =
       /** What was flagged; `isKept` says whether the new message still has the sentence. */
       readonly sentences: ReadonlyArray<Finding & { readonly isKept?: boolean }>
     }
+  | {
+      readonly event: 'session'
+      /** A turn that was held against the rules is over. */
+      readonly action: 'turn'
+      /** Whether a finding stood that no objection settled, repaired or not. */
+      readonly isBroken: boolean
+      readonly size?: number
+      /** The requests to the model since the session began. */
+      readonly requests: number
+    }
+  | {
+      readonly event: 'session'
+      readonly action: 'compacted'
+      /** Who started it: the user, the engine, or a plugin. */
+      readonly trigger: string
+      readonly before?: number
+      /** The checked turns since the last compaction, and those that broke a rule. */
+      readonly turns: number
+      readonly broken: number
+      readonly requests: number
+    }
+  | {
+      readonly event: 'session'
+      /** The first request after a compaction. The engine's own figure leaves out the system prompt and the tools. */
+      readonly action: 'shrunk'
+      readonly after: number
+      readonly requests: number
+    }
+  | {
+      readonly event: 'session'
+      /** The agent was told at a milestone that compacting may help. */
+      readonly action: 'advised'
+      readonly reasons: ReadonlyArray<'room' | 'cost' | 'rules'>
+      readonly size: number
+      /** The tokens left before the engine compacts by itself, and what the last stage took. */
+      readonly left?: number
+      readonly last?: number
+      /** After how many requests a compaction has earned itself back. */
+      readonly breakEven?: number
+    }
+  | { readonly event: 'session'; readonly action: 'register-failed' | 'advice-failed' | 'compact-failed' | 'next-failed' | 'measure-failed'; readonly reason: string }
 
 export const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
@@ -136,6 +179,21 @@ async function save($: EngineInterface): Promise<void> {
 export async function flush($: EngineInterface): Promise<void> {
   writing = writing.then(() => save($))
   await writing
+}
+
+const parsed = (line: string): ReadonlyArray<unknown> => {
+  try {
+    return [JSON.parse(line)]
+  } catch {
+    // Expected: the end of the file is empty, and a write may have been cut.
+    return []
+  }
+}
+
+/** What the log of a session already holds, oldest first; nothing when it cannot be read. */
+export async function logged($: EngineInterface, session: string): Promise<ReadonlyArray<unknown>> {
+  await flush($)
+  return log.file.endsWith(`/${session}.jsonl`) ? log.text.split('\n').flatMap(parsed) : []
 }
 
 export async function record($: EngineInterface, entry: Entry): Promise<void> {

@@ -1,9 +1,10 @@
-import type { AgentInfo, ModelCompleteInput, ModelCompleteResult, On, SessionAppendInput, SessionMessage, TurnStepChunk, TurnStepInput, TurnStepResult } from 'claude-code'
+import type { AgentInfo, ModelCompleteInput, ModelCompleteResult, On, SessionAppendInput, SessionContextBreakdown, SessionMessage, SessionUsage, TurnStepChunk, TurnStepInput, TurnStepResult } from 'claude-code'
 import { type Engine, mock } from 'claude-code/testing'
 
 import { BEFORE_PROMPT, CHECK_PROMPT, FLAG_PROMPT, HEAR_PROMPT, LIST_PROMPT } from '../hooks/prompts'
 
 export const CHECK = 'mcp__4oban__closing_check'
+export const COMPACT = 'mcp__4oban__compact'
 
 export type Entry = Readonly<Record<string, unknown>>
 
@@ -67,11 +68,28 @@ export type Setup = {
   readonly appendFails?: boolean
   /** The tools another mod or a setting keeps from the model. */
   readonly hidden?: ReadonlyArray<string>
+  /** The tokens the conversation takes up at each request; 1 when absent. */
+  readonly size?: () => number
+  /** The size at which the engine compacts by itself; far away when absent. */
+  readonly limit?: number
+  readonly model?: string
+  /** What a compaction comes to when it does not simply run. */
+  readonly compaction?: () => { readonly skip: string }
+  /** Runs while the conversation is being compacted. */
+  readonly whileCompacting?: () => Promise<unknown>
+  /** What the plugin's store holds from earlier sessions. */
+  readonly stash?: Readonly<Record<string, unknown>>
 }
 
 export type Seen = {
-  /** The lines written to the plugin's log file. */
+  /** The lines written to the plugin's log file, without those about the session as a whole. */
   readonly entries: Entry[]
+  /** The lines about the session as a whole: its checked turns, its compactions and the advice to compact. */
+  readonly stages: Entry[]
+  /** What the compactions were told to keep; only the plugin's are told anything here. */
+  readonly compactions: string[]
+  /** The prompts the plugin sent by itself. */
+  readonly submitted: string[]
   /** The programs the plugin started. */
   readonly programs: (readonly string[])[]
   /** What the log file holds. */
@@ -104,6 +122,25 @@ export type Seen = {
   /** The rows added to the conversation. */
   readonly rows: () => readonly SessionAppendInput[]
   readonly settle: () => Promise<void>
+}
+
+/** What a compaction leaves of a conversation. */
+export const SUMMARY = { role: 'user' as const, text: 'The door is being built.', toolUses: [] }
+
+const BREAKDOWN:SessionContextBreakdown = {
+  categories: [],
+  totalTokens: 0,
+  maxTokens: 0,
+  rawMaxTokens: 0,
+  autocompactSource: 'auto',
+  percentage: 0,
+  gridRows: [],
+  model: 'm',
+  memoryFiles: [],
+  mcpTools: [],
+  agents: [],
+  isAutoCompactEnabled: true,
+  apiUsage: null,
 }
 
 const USAGE = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, model: 'm' }
@@ -177,6 +214,9 @@ export const world = (on: On, setup: Setup = {}): Seen => {
   let logged = setup.log ?? ''
   const seen: Seen = {
     entries: [],
+    stages: [],
+    compactions: [],
+    submitted: [],
     programs: [],
     log: () => logged,
     notices: [],
@@ -206,7 +246,9 @@ export const world = (on: On, setup: Setup = {}): Seen => {
     if (isLog && setup.isCut?.() === true) return { deny: '4oban: $.fs.write aborted' }
     if (isLog && setup.logFails === true) return { deny: 'ENOSPC: disk full' }
     if (isLog) {
-      seen.entries.push(...entriesIn(e.text).slice(entriesIn(logged).length))
+      const added = entriesIn(e.text).slice(entriesIn(logged).length)
+      seen.entries.push(...added.filter(({ event }) => event !== 'session'))
+      seen.stages.push(...added.filter(({ event }) => event === 'session'))
       logged = e.text
       return answer(undefined)
     }
@@ -270,7 +312,19 @@ export const world = (on: On, setup: Setup = {}): Seen => {
   })
   on('session.info', () => answer({ transcriptPath: '', scratchpadDir: '/scratch/s1', draftsDir: '/home/t/.claude/plans/s1-drafts' }))
   on('session.messages', () => answer((setup.history ?? []).map(row => ({ toolUses: [], ...row }))))
-  on('session.compact', (_, e) => ({ messages: e.messages }))
+  const sizeNow = () => setup.size?.() ?? 1
+  const model = setup.model ?? 'm'
+  mock.store(on, setup.stash)
+  on('session.usage', () => {
+    const limit = setup.limit ?? 1_000_000
+    return answer<SessionUsage>({ startedAt: 0, context: { tokens: sizeNow(), window: limit, breakdown: { ...BREAKDOWN, autoCompactThreshold: limit } }, rateLimits: [] })
+  })
+  on('session.state', (_, e) => ({ status: e.status }))
+  on('session.compact', async (_, e) => {
+    if (e.instructions !== undefined) seen.compactions.push(e.instructions)
+    await setup.whileCompacting?.()
+    return setup.compaction?.() ?? { messages: [SUMMARY], tokensBefore: sizeNow(), tokensAfter: 10, usage: { ...USAGE, output_tokens: 5 } }
+  })
   on('agent.list', () => answer((setup.agents ?? []).map((status, i) => ({ ...AGENT, id: `a${i}`, status }))))
   on('agent.spawn', (_, e) => {
     seen.prompts.push(e.prompt)
@@ -317,14 +371,17 @@ export const world = (on: On, setup: Setup = {}): Seen => {
     const toolUses = reply.chunks.flatMap(c => (c.kind === 'tool' ? [{ name: c.name, input: {} }] : []))
     const text = reply.chunks.flatMap(c => (c.kind === 'text' ? [c.text] : [])).join('')
     const stopReason = toolUses.length > 0 ? ('tool_use' as const) : ('end_turn' as const)
-    return { turnId: e.turnId, index: e.index, answer: text, toolUses, stopReason, usage: USAGE }
+    return { turnId: e.turnId, index: e.index, answer: text, toolUses, stopReason, usage: { ...USAGE, model, input_tokens: sizeNow() } }
   })
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('process.run', (_, e) => {
     seen.programs.push(e.argv)
     return { deny: 'no programs here' }
   })
-  on('prompt.submit', (_, e) => ({ text: e.text, ...(e.context === undefined ? {} : { context: e.context }) }))
+  on('prompt.submit', (_, e) => {
+    if (e.origin?.kind === 'plugin') seen.submitted.push(e.text)
+    return { text: e.text, ...(e.context === undefined ? {} : { context: e.context }) }
+  })
   on('prompt.attachment', (_, e) => ({ text: e.text }))
   on('tool.call', (_, e) => {
     if (setup.toolFails === true) return { isError: true, result: 'it failed', text: e.tool === 'Bash' ? 'Exit code 1\nit failed' : 'it failed' }
@@ -373,6 +430,8 @@ const run = ($: Engine, name: string, input: Readonly<Record<string, unknown>>) 
       ? $.tool.call({ tool: 'Write', file_path: first ?? '', content: 'x' })
       : name === 'Bash'
         ? $.tool.call({ tool: 'Bash', command: first ?? '' })
+        : name === COMPACT
+          ? $.tool.call({ tool: COMPACT, ...input })
         : name === 'Agent'
           ? $.tool.call({ tool: 'Agent', description: first ?? '', prompt: 'p' })
           : Array.isArray(input['questions'])
@@ -423,6 +482,12 @@ export const play = async ($: Engine, { turnId = 'turn-1', steps = 9, index = 0 
   if (isOver) await $.turn.complete({ turnId, reason: 'answer', answer: textOf(chunks), durationMs: 1, isAborted: false })
   const rest = isOver || steps === 1 ? { shown: [], calls: [] } : await play($, { turnId, steps: steps - 1, index: index + 1 })
   return { shown: [...own.shown, ...rest.shown], calls: [...own.calls, ...rest.calls] }
+}
+
+/** Lets the engine come to rest after a turn, and waits for what the plugin does then. */
+export const idle = async ($: Engine, seen: Seen) => {
+  await $.session.state({ status: 'idle' })
+  await seen.settle()
 }
 
 /** Ends the turn as Esc does. */

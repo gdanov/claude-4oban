@@ -7,19 +7,25 @@ import { flat } from './clean'
 import { flaggedIn } from './detect'
 import { areFree } from './free'
 import { hear } from './hear'
-import { endTurn, holding, newTurn, release, unseenIn } from './hold'
+import { endTurn, handedOver, holding, newTurn, release, unseenIn } from './hold'
 import { hurdlesOf } from './hurdles'
-import { breachesIn, type LoadedFile, newWork, rulesIn, type View, weighed, whereabouts } from './inspect'
+import { breachesIn, type LoadedFile, newWork, rulesIn, type View, weighed, whereabouts, type Work } from './inspect'
 import { makeLists } from './lists'
 import { isHeavy } from './load'
 import { off } from './off'
 import { errorText, flush, record } from './record'
 import { isWorking, taskIn } from './running'
+import { afterCall, countCompaction, countRequest, countTurn, giveWay, offerCompaction, plan, resume, settlePlan, sizeNow, whenIdle } from './session'
 import { answersIn, planIn, type Row, saidInRefusal, talkIn } from './talk'
 import {
   agentText,
   CHECK_SPEC,
   CHECK_TOOL,
+  COMPACT_NOT_NOW,
+  COMPACT_NOT_YOURS,
+  COMPACT_NOTED,
+  COMPACT_NOTED_LAST,
+  COMPACT_TOOL,
   HEAVY,
   HELD_TITLE,
   hurdlesText,
@@ -35,6 +41,8 @@ import {
 import { declared } from './tool'
 
 let turn = newTurn('')
+/** Whether it takes the work of the last one over. */
+let isHanded = false
 let isCheckReady = false
 let isPlanMode = false
 /** Whether nothing has changed since the user's last message. */
@@ -83,7 +91,10 @@ const heard = (more: ReadonlyArray<Row>): void => {
   turn.work.hurdles = []
 }
 
-const view = (): View => ({ files: ruleFiles, notes, rows, reads })
+const view = (): View => ({ files: ruleFiles, notes, rows, reads, size: sizeNow() })
+
+/** Whether a rule wants something repaired or the user asked first. */
+const isUnsettled = ({ pending, asked, hurdles }: Work): boolean => pending.length > 0 || asked.length > 0 || hurdles.some(({ isToAsk }) => isToAsk)
 
 /** Whether a call's row is one of the plugin's own steps, which the user sees only when they expand it. */
 const isHidden = (row: { readonly tool: string; readonly tool_use_id: string; readonly isExpanded?: boolean | undefined }): boolean =>
@@ -103,6 +114,7 @@ async function follow($: EngineInterface): Promise<void> {
     notes = []
     applying = []
     turn.work.hurdles = []
+    await resume($, id)
   }
 }
 
@@ -131,6 +143,9 @@ async function learn($: EngineInterface): Promise<void> {
 
 const textIn = (v: unknown): string => (typeof v === 'string' ? flat(v) : '')
 
+/** A text the agent gave as it stands; undefined when it gave none. */
+const textOr = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined)
+
 /** What the agent says against findings, in a call it made itself. */
 const disputesIn = (given: ReadonlyArray<{ readonly rule?: string; readonly reason?: string }> | undefined): ReadonlyArray<Dispute> =>
   (Array.isArray(given) ? given : []).map(({ rule, reason }) => ({ rule: textIn(rule), reason: textIn(reason) })).filter(({ rule, reason }) => rule !== '' && reason !== '')
@@ -148,7 +163,8 @@ const contentOf = async ($: EngineInterface, path: string): Promise<string> => {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await follow($)
-    isCheckReady = await declared($, { name: 'closing_check', ...CHECK_SPEC, title: 'Closing check', isDeferred: false })
+    isCheckReady = await declared($, { name: 'closing_check', ...CHECK_SPEC, title: 'Closing check', isDeferred: false }, 'check')
+    await offerCompaction($, e.isInteractive)
     return next(e)
   }).catch(async ($, e, next) => {
     await off($, 'check', { event: 'nudge', action: 'register-failed', reason: failureText(next.error) })
@@ -187,6 +203,8 @@ export const register: Register = on => {
     if (e.origin.kind === 'task-notification') tasks = tasks.filter(id => !e.text.includes(id))
     if (isTypedByPerson) {
       heard([{ by: 'user', text: e.text }])
+      giveWay()
+      turn.isHandover = false
       isFirstDue = true
     }
     const started = Date.now()
@@ -202,7 +220,10 @@ export const register: Register = on => {
 
   on('turn.step', async function* ($, e, next) {
     const isMain = e.agentId === undefined
-    if (isMain && turn.id !== e.turnId) turn = newTurn(e.turnId, newWork(rows, heardBefore, turn.work))
+    if (isMain && turn.id !== e.turnId) {
+      turn = isHanded ? handedOver(turn, e.turnId) : newTurn(e.turnId, newWork(rows, heardBefore, turn.work))
+      isHanded = false
+    }
     const nudge = isMain ? turn.nudges.at(-1) : undefined
     if (nudge?.isDelivered === false && isCheckReady) {
       isCheckReady = false
@@ -219,6 +240,7 @@ export const register: Register = on => {
     if (nudge !== undefined) nudge.toolCalls += result.toolUses.filter(({ name }) => name !== CHECK_TOOL).length
     if (isMain && result.toolUses.length > 0) turn.hasTools = true
     if (isMain && result.answer.trim() !== '') add([{ by: 'agent', text: result.answer }])
+    if (isMain) await countRequest($, result.usage)
     return result
   }).catch(async function* ($, e, next) {
     const isHolder = e.agentId === undefined && turn.held.length > 0
@@ -237,7 +259,7 @@ export const register: Register = on => {
   on('tool.call', async ($, e, next) => {
     const { tool, tool_use_id: _id, agentId, requestMeta: _meta, ...input } = e
     const { work } = turn
-    const isOwn = tool === CHECK_TOOL
+    const isOwn = tool === CHECK_TOOL || tool === COMPACT_TOOL
     const act = { line: '' }
     if (agentId === undefined && !isOwn) work.acts = [...work.acts, act]
     const at = await whereabouts($)
@@ -266,6 +288,33 @@ export const register: Register = on => {
     return nudge === undefined
       ? { result: disputes.length === 0 ? NOTHING_FOUND : [...(open.length === 0 ? [] : [NOTED]), ...(open.length === disputes.length ? [] : [ONLY_ASKING])].join('\n') }
       : { result: NOT_SHOWN, context: [nudgeText({ found: nudge.findings, actions: nudge.actions, breaches: nudge.breaches, isAgain: nudge.isAgain })] }
+  })
+
+  on('tool.call', { tool: COMPACT_TOOL }, (_$, e) => {
+    const isMain = e.agentId === undefined
+    const isPlanned = isMain && !isUnsettled(turn.work)
+    const next = textOr(e.next)
+    if (isPlanned) plan(textOr(e.keep) ?? '', next)
+    if (isPlanned) turn.isHandover = next !== undefined
+    return { result: !isMain ? COMPACT_NOT_YOURS : !isPlanned ? COMPACT_NOT_NOW : next === undefined ? COMPACT_NOTED_LAST : COMPACT_NOTED }
+  })
+
+  on('tool.call', { tool: ['Edit', 'Write', 'NotebookEdit', 'Bash', 'Agent', 'Workflow', 'TodoWrite', 'TaskCreate', 'TaskUpdate'] }, async ($, e, next) => {
+    const done = await next(e)
+    const advice = await afterCall($, e, done, ownFolders, () => isPlanMode || isUnsettled(turn.work))
+    return advice === undefined || done.deny !== undefined ? done : { ...done, context: [...(done.context ?? []), advice] }
+  })
+
+  on('session.compact', async ($, e, next) => {
+    const done = await next(e)
+    if (e.agentId === undefined && e.trigger !== 'precompute' && done.skip === undefined) await countCompaction($, e.trigger, done)
+    return done
+  })
+
+  on('session.state', ($, e, next) => {
+    // Not awaited: the engine compacts only once it is through with this event.
+    if (e.status === 'idle') void whenIdle($)
+    return next(e)
   })
 
   // The first change after a message runs like any other. What the rules say about it stands beside its result.
@@ -337,17 +386,21 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const isMain = e.agentId === undefined
     const ended = turn
+    const isHandedOn = isMain && ended.isHandover && e.reason === 'answer'
     if (isMain) {
       const unseen = unseenIn(ended, e)
       if (unseen !== '') add([{ by: 'agent', text: unseen }])
       heardBefore = rows.length
-      turn = newTurn('', newWork(rows, heardBefore, ended.work))
+      settlePlan(e.reason === 'answer')
+      isHanded = isHandedOn
+      turn = isHanded ? handedOver(ended, '') : newTurn('', newWork(rows, heardBefore, ended.work))
       reads = [...reads, ...ended.work.reads]
       $.ui.status(undefined)
     }
     const done = await next(e)
     if (isMain) {
       await endTurn($, ended, e)
+      if (!isHandedOn) await countTurn($, ended.work)
       await flush($)
     }
     return done

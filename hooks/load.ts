@@ -226,5 +226,16 @@ const unwrapped = ([first = '', ...args]: Words): ReadonlyArray<Words> => {
 /** The commands of a shell line in order, each without the wrappers and variables before it. */
 export const commandsOf = (command: string): ReadonlyArray<Words> => segments(command).flatMap(unwrapped)
 
+const TESTERS = /^(?:bun|pnpm|npm|yarn|node|turbo|deno|cargo|go|make|claude|vitest|jest|playwright|pytest)(?:@|$)/
+const TEST_WORD = /^(?:\S*\/)?(?:vitest|jest|pytest)(?:@\S+|\.[cm]?js)?$|^(?:test|gate|e2e)(?::.*)?$/
+
+const isTesting = (words: Words) => TESTERS.test(words[0] ?? '') && words.some(word => TEST_WORD.test(word)) && !isQuery(words)
+
+/** Which tests a shell line runs: a whole suite, some of them, or none. */
+export const testsIn = (command: string): 'all' | 'some' | undefined => {
+  const runs = commandsOf(command).filter(isTesting)
+  return runs.length === 0 ? undefined : runs.some(isRunning) ? 'all' : 'some'
+}
+
 /** Whether a Bash command starts a whole test suite, a build of all packages, or a load test on this host. */
 export const isHeavy = (command: string): boolean => segments(command).some(isRunning)

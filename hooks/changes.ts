@@ -21,10 +21,15 @@ const absolute = (cwd: string, path: string): string => (path.startsWith('/') ? 
 
 const GIT_VALUED = /^(?:-C|-c|--git-dir|--work-tree|--namespace)$/
 
-const isGitChange = ([name, ...args]: Words): boolean => {
+const isGit = ([name, ...args]: Words, verbs: RegExp): boolean => {
   const verb = args.find((arg, i) => !arg.startsWith('-') && !GIT_VALUED.test(args[i - 1] ?? ''))
-  return name === 'git' && /^(?:commit|merge|push|rebase)$/.test(verb ?? '') && !args.includes('--dry-run')
+  return name === 'git' && verbs.test(verb ?? '') && !args.includes('--dry-run')
 }
+
+const isPullRequest = ([name = '', ...args]: Words): boolean => /(?:^|-)gh$/.test(name) && args[0] === 'pr' && /^(?:create|merge)$/.test(args[1] ?? '')
+
+/** Whether a shell line makes a commit, pushes, or opens or merges a pull request. */
+export const isShipping = (command: string): boolean => commandsOf(command).some(words => isGit(words, /^(?:commit|push)$/) || isPullRequest(words))
 
 const INSTALLER = /^(?:npm|pnpm|yarn|bun|pip3?|uv|pipx|poetry|cargo|gem|brew|apt|apt-get)$/
 
@@ -44,10 +49,13 @@ const filesOf = (words: Words): ReadonlyArray<string> => {
   return isEditInPlace(words) || name === 'cp' ? named.slice(-1) : FILE_COMMAND.test(name) ? named : []
 }
 
+/** The files a shell line names as the ones it writes, moves or removes. */
+export const filesIn = (command: string, cwd: string): ReadonlyArray<string> =>
+  [...redirectsOf(command), ...commandsOf(command).flatMap(filesOf)].map(file => absolute(cwd, file))
+
 const shellChange = (command: string, cwd: string): Change | undefined => {
-  const commands = commandsOf(command)
-  const files = [...redirectsOf(command), ...commands.flatMap(filesOf)].map(file => absolute(cwd, file))
-  return commands.some(words => isGitChange(words) || isInstall(words)) ? { files: [] } : files.length === 0 ? undefined : { files }
+  const files = filesIn(command, cwd)
+  return commandsOf(command).some(words => isGit(words, /^(?:commit|merge|push|rebase)$/) || isInstall(words)) ? { files: [] } : files.length === 0 ? undefined : { files }
 }
 
 const READ_ONLY_AGENTS: ReadonlyArray<string> = ['Explore', 'Plan', 'claude-code-guide']

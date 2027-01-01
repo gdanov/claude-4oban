@@ -36,10 +36,25 @@ export type Turn = {
   /** What the agent wrote between the last nudge and its tool calls. */
   asides: ReadonlyArray<string>
   isQuestionReturned: boolean
+  /** Whether the agent goes on with its next step once the conversation is compacted. */
+  isHandover: boolean
   readonly work: Work
 }
 
-export const newTurn = (id: string, work: Work = newWork([], 0)): Turn => ({ id, held: [], hasTools: false, actions: [], nudges: [], asides: [], isQuestionReturned: false, work })
+export const newTurn = (id: string, work: Work = newWork([], 0)): Turn => ({
+  id,
+  held: [],
+  hasTools: false,
+  actions: [],
+  nudges: [],
+  asides: [],
+  isQuestionReturned: false,
+  isHandover: false,
+  work,
+})
+
+/** The turn that takes the work of an ended one over, so that one check covers both. */
+export const handedOver = ({ hasTools, actions, work }: Turn, id: string): Turn => ({ ...newTurn(id, work), hasTools, actions })
 
 const MAX_ACTIONS = 12
 
@@ -76,7 +91,8 @@ const asCheck = (turn: Turn, draft: string, stop: number): ReadonlyArray<TurnSte
  * call follows. The first reply that ends the turn goes out as a call of the
  * closing check instead when the turn used a tool or the reply has flagged
  * sentences, and any that does while the agent has broken rules to repair.
- * After such a check, text beside a tool call is kept as an aside.
+ * After such a check, text beside a tool call is kept as an aside. A turn that
+ * only hands over to the next one is not checked; that one is, for both.
  */
 export async function* holding(
   $: EngineInterface,
@@ -110,7 +126,7 @@ export async function* holding(
   turn.result = result
   const draft = textOf(turn.held)
   const stop = turn.held.findIndex(c => c.kind === 'stop')
-  const isClosing = result.stopReason === 'end_turn' && stop >= 0 && draft.trim() !== ''
+  const isClosing = !turn.isHandover && result.stopReason === 'end_turn' && stop >= 0 && draft.trim() !== ''
   const isFirst = isClosing && !isRechecked
   if (isFirst) $.ui.status(READING)
   const [breaches, flags] = await Promise.all([isClosing ? look.breachesIn(draft) : [], isFirst ? look.flaggedIn(draft) : []])

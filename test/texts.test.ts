@@ -13,6 +13,7 @@ const HURDLE = { rule: 'q', path: '/r/a.md', why: 'w', first: 'f', isToAsk: fals
 const BREACH = { rule: 'q', path: '/r/a.md', did: 'Edit: a.ts', why: 'w', repair: 'r', isToAsk: false }
 const TO_ASK = { ...BREACH, isToAsk: true }
 const LOOK = { found: [], actions: [], breaches: [], isAgain: false }
+const ADVICE = { size: 200_000, room: { left: 60_000, last: 90_000 }, breakEven: 31, isSlipping: true }
 const rows = [{ by: 'user' as const, text: 'go' }, { by: 'dialog' as const, question: 'Where?', options: [], text: 'Here' }]
 const said = {
   ...texts.MOOD_CONTEXT,
@@ -39,6 +40,9 @@ const said = {
   tool: [JSON.stringify(texts.CHECK_SPEC), texts.NOT_SHOWN, texts.NOTHING_FOUND, texts.NOTED, texts.ONLY_ASKING].join(' '),
   rows: [texts.HEARING, texts.READING, texts.WORKING, texts.CHECKING, texts.LOOKING_AHEAD, texts.HELD_TITLE, texts.brokenLine(BREACH)].join(' '),
   'heavy command': texts.HEAVY,
+  'a step is over': texts.adviceText(ADVICE),
+  'the next step after a compaction': texts.resumeText('n'),
+  'compact tool': [JSON.stringify(texts.COMPACT_SPEC), texts.COMPACT_NOTED, texts.COMPACT_NOTED_LAST, texts.COMPACT_NOT_NOW, texts.COMPACT_NOT_YOURS, texts.keepText('k', 'n')].join(' '),
 }
 
 const names = (text: string, word: string) => new RegExp(`(?<![\\w])${word.replace('.', '\\.')}(?![\\w])`, 'i').test(text)
@@ -53,7 +57,7 @@ describe('no text names a rule of the user', () => {
 })
 
 describe('every nudge says that it permits nothing', () => {
-  for (const name of ['start', 'start after a question', 'start after a go', 'a rule against a change', 'nudge', 'nudge with rules', 'nudge with a question', 'second nudge', 'bare nudge', 'question'] as const) {
+  for (const name of ['start', 'start after a question', 'start after a go', 'a rule against a change', 'nudge', 'nudge with rules', 'nudge with a question', 'second nudge', 'bare nudge', 'question', 'a step is over', 'the next step after a compaction'] as const) {
     test(name, () => expect(said[name]).toContain('still needs their go'))
   }
 })
@@ -64,5 +68,6 @@ describe('the texts stay short', () => {
   test('start', () => expect(count(said.start)).toBeLessThanOrEqual(125))
   test('a rule against a change', () => expect(count(said['a rule against a change'])).toBeLessThanOrEqual(70))
   test('heavy command', () => expect(count(texts.HEAVY)).toBeLessThanOrEqual(40))
+  test('a step is over, for one reason', () => expect(count(texts.adviceText({ size: 200_000, breakEven: 31, isSlipping: false }))).toBeLessThanOrEqual(125))
   test('nudge with one habit', () => expect(count(texts.nudgeText({ ...LOOK, found: found.slice(0, 1) }))).toBeLessThanOrEqual(160))
 })

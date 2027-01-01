@@ -32,6 +32,8 @@ export type Work = {
   pending: ReadonlyArray<Breach>
   /** The findings its message already asked the user about. */
   asked: ReadonlyArray<Breach>
+  /** Every finding of the turn that no objection settled. */
+  broken: ReadonlyArray<Breach>
   disputes: ReadonlyArray<Dispute>
   /** What dialogs asked the user since the first check, a text each. */
   raised: ReadonlyArray<string>
@@ -56,6 +58,7 @@ export const newWork = (rows: ReadonlyArray<Row>, heardBefore: number, last?: Pi
     isSentBack: false,
     pending: [],
     asked: [],
+    broken: [],
     disputes: [],
     raised: [],
     hurdles: starter < 0 ? (last?.hurdles ?? []) : [],
@@ -80,6 +83,8 @@ export type View = {
   readonly rows: ReadonlyArray<Row>
   /** The files read before the turn. */
   readonly reads: ReadonlyArray<string>
+  /** The tokens the conversation takes up. */
+  readonly size?: number | undefined
 }
 
 /** The rule files as texts the check and the lists are made from. */
@@ -132,6 +137,7 @@ async function settle($: EngineInterface, work: Work, { breaches }: Checked, dra
   const settled = gone.filter(breach => !isUnasked(breach))
   const standing = [...breaches.filter(breach => !isAsked(breach, draft)), ...gone.filter(isUnasked)]
   work.asked = breaches.filter(breach => isAsked(breach, draft))
+  work.broken = [...work.broken.filter(known => !settled.some(breach => isDisputed(breach) && isSameBreach(breach, known))), ...breaches]
   await log($, work, round, 'repaired', settled.filter(breach => !isDisputed(breach)))
   await log($, work, round, 'disputed', settled.filter(isDisputed))
   await log($, work, round, 'asked', work.asked)
@@ -181,6 +187,7 @@ async function check($: EngineInterface, work: Work, draft: string, view: View, 
     withoutList: withoutList(view.files),
     found: answer.breaches.length,
     dropped: answer.dropped,
+    ...(view.size === undefined ? {} : { size: view.size }),
   })
   return settle($, work, answer, draft)
 }

@@ -8,7 +8,7 @@
     {
       "name": "4oban",
       "source": "./",
-      "description": "Makes the agent look again before it annoys you. Asks it, with each of your messages, whether you ordered a change, have seen a plan and what your rules want first. Tells it when one of your rules speaks against its first change. Holds its closing message back once to have guesses checked, open work finished and broken rules repaired. Refuses no change. Reads the rules from your instruction files. Makes model calls of its own."
+      "description": "Makes the agent look again before it annoys you. Asks it, with each of your messages, whether you ordered a change, have seen a plan and what your rules want first. Tells it when one of your rules speaks against its first change. Holds its closing message back once to have guesses checked, open work finished and broken rules repaired. Tells it when a step of the work is over and compacting the conversation would help, and lets it do so. Refuses no change. Reads the rules from your instruction files. Makes model calls of its own."
     }
   ]
 }

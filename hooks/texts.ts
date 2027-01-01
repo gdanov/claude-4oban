@@ -1,8 +1,10 @@
 import type { Breach, Followed, Hurdle } from './brief'
 import type { Finding, Kind } from './detect'
 import type { Mood, Order } from './hear'
+import type { Advice } from './room'
 
 export const CHECK_TOOL = 'mcp__4oban__closing_check'
+export const COMPACT_TOOL = 'mcp__4oban__compact'
 
 /** What the agent reads beside a prompt in that mood. */
 export const MOOD_CONTEXT: Readonly<Record<Exclude<Mood, 'calm'>, string>> = {
@@ -76,6 +78,46 @@ export const NOT_SHOWN = 'The user has not seen this message yet.'
 export const NOTHING_FOUND = 'Nothing needs another look.'
 export const NOTED = 'Noted: the check weighs it against the turn once your message is complete. Say nothing about it to the user.'
 export const ONLY_ASKING = 'A finding whose repair is to ask the user is not settled by an objection. Ask them in your message or in a dialog.'
+
+const COMPACT_DESCRIPTION =
+  'Compacts this conversation as soon as your turn is over: it is replaced by a summary, so the work ahead has more room and costs less. For the moment between two steps of the work, never the middle of one, when much is still to do.'
+
+export const COMPACT_SPEC = {
+  description: COMPACT_DESCRIPTION,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      keep: text('What the summary has to hold for the work ahead: decisions of the user, open points, files, findings.'),
+      next: text('Your next step, when it needs nothing from the user. You get it back after the compaction and go on by yourself. Without it the session waits for the user.'),
+    },
+    required: ['keep'],
+  },
+}
+
+/** What the agent reads when it calls that tool. */
+export const COMPACT_NOTED = 'Noted. End your turn now with one short line; the conversation is compacted right after it.'
+export const COMPACT_NOTED_LAST = 'Noted. Finish with your message to the user; the conversation is compacted right after it.'
+export const COMPACT_NOT_NOW = 'Not now: a broken rule or a question to the user is still open. Settle it first, then call this again.'
+export const COMPACT_NOT_YOURS = 'Nothing was compacted: a subagent cannot do this.'
+
+/** What the summary is asked to hold. */
+export const keepText = (keep: string, next: string | undefined): string => [keep, ...(next === undefined ? [] : [`The next step: ${next}`])].join('\n\n')
+
+/** What the agent reads after the compaction it asked for. */
+export const resumeText = (next: string): string => `You wanted this conversation compacted before your next step. Take that step now. It is your own note, not a message of the user:\n\n${next}\n\n${NO_PERMISSION}`
+
+const thousands = (tokens: number): string => `${Math.round(tokens / 1000)}K`
+
+/** What the agent reads beside the result that finished a step, when something speaks for compacting. */
+export const adviceText = ({ size, room, breakEven, isSlipping }: Advice): string =>
+  [
+    `That finished a step of the work. The conversation takes up ${thousands(size)} tokens, and this speaks for compacting it now:`,
+    ...(room === undefined ? [] : [`- The next step may not fit: ${thousands(room.left)} tokens are left before it is compacted in the middle of the work, and the last step took ${thousands(room.last)}.`]),
+    ...(breakEven === undefined ? [] : [`- It saves money if about ${breakEven} more requests to the model are still to come. Judge from the work that is left whether they are.`]),
+    ...(isSlipping ? ["- You have begun to break the user's rules: the last two checks found some broken, most of those before them did not. A short conversation may help."] : []),
+    `First finish what belongs to this step. Then decide: if enough work is left, call ${COMPACT_TOOL} with what the summary has to hold and with your next step. Otherwise go on as you are.`,
+    `Do not mention this note to the user. ${NO_PERMISSION}`,
+  ].join('\n')
 
 const HABITS: Readonly<Record<Kind, string>> = {
   guess: 'Guessed: check it now and state the result, or say why no check is possible.',
@@ -152,5 +194,6 @@ export const OFF = {
   rules: 'broken rules may go unnoticed',
   lists: 'an instruction file is checked sentence by sentence, without a list of its demands',
   saving: 'the lists of the demands in your instruction files cannot be saved and are made anew in every session',
+  room: 'the agent is not told when compacting the conversation would help, or cannot do it',
 }
 export type Part = keyof typeof OFF

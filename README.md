@@ -8,6 +8,8 @@ A Claude Code plugin that makes the agent look again before it annoys you. It as
 - **At the first change after each of your messages.** A model outside the conversation holds the change against your own instruction files. The change runs. When one of your rules speaks against it, the agent reads that right after and is asked to put it right.
 - **Before you see its closing message.** The plugin holds the message back once and asks the agent whether it did what you asked, which of your rules it broke, and about each sentence that guesses, hands work back to you or only offers it. You see the message the agent writes after that.
 
+When a step of the work is over and the conversation has grown long, it also tells the agent what speaks for compacting, and gives it a tool for that.
+
 It nags, it does not enforce: it refuses no change and no command, and the agent can still get it wrong. For what must never happen, use the permission rules of Claude Code.
 
 It contains none of your rules. It reads the instruction files Claude Code has loaded, such as `CLAUDE.md` and `.claude/rules/*.md`, and reminds the agent of those.
@@ -33,9 +35,9 @@ You see     The export is slow because of the images: resizing them takes 41 of 
 
 ## What it costs, sends and writes
 
-- **Time and money.** A check of the rules takes about 5 seconds, at times up to 15, and costs about $0.03 at API prices, more with long instruction files. It runs at the first change after a message, at the end of a turn that changed something, and once more after a repair. Reading how a message of yours sounds delays the agent by one to two seconds, and searching a closing message takes about as long; each costs less than $0.001. Listing the rules of an instruction file costs about $0.003, once per version of the file. The calls use your session's own account and count towards its use. The agent also writes nearly every closing message twice, and they appear when they are complete, they do not stream.
+- **Time and money.** A check of the rules takes about 5 seconds, at times up to 15, and costs about $0.03 at API prices, more with long instruction files. It runs at the first change after a message, at the end of a turn that changed something, and once more after a repair. Reading how a message of yours sounds delays the agent by one to two seconds, and searching a closing message takes about as long; each costs less than $0.001. Listing the rules of an instruction file costs about $0.003, once per version of the file. The calls use your session's own account and count towards its use. The agent also writes nearly every closing message twice, and they appear when they are complete, they do not stream. The advice to compact makes no model call; a compaction costs what `/compact` costs.
 - **Sent to models.** Claude Haiku 5.5 gets your instruction files, one at a time, each message you type with the end of the agent's message before it, and each closing message with your message before it. Claude Sonnet 5.6 gets the rules in them, what you typed and picked, the end of the agent's message you replied to, the notes Claude Code keeps about you, the names of the files the agent read, one line per tool call, the closing message and the agent's objections to a finding. The plugin opens no other connection.
-- **Written to disk.** A log per session, `~/.claude/4oban/<sessionId>.jsonl`, and the rules found in your instruction files, in `~/.claude/4oban/lists/`. Your prompts are not logged, only how each one sounded (annoyed, confused or calm) and what it asked for (a go, an answer or work). The log does hold file paths, shell commands, sentences of the agent, its questions, rules from your instruction files and the models' reasons, and those can repeat your words. An action that ends in `-failed` means that a part of the plugin did not work. Nothing deletes the logs.
+- **Written to disk.** A log per session, `~/.claude/4oban/<sessionId>.jsonl`, the rules found in your instruction files, in `~/.claude/4oban/lists/`, and three token counts of the last compaction, in the store Claude Code keeps for the plugin. Your prompts are not logged, only how each one sounded (annoyed, confused or calm) and what it asked for (a go, an answer or work). The log does hold file paths, shell commands, sentences of the agent, its questions, rules from your instruction files and the models' reasons, and those can repeat your words. To show whether compacting helps the agent keep to your rules, it has the size of the conversation at every check, whether each checked turn broke a rule, and for every compaction who started it, the size before and after, and how many of the turns since the last one broke a rule. An action that ends in `-failed` means that a part of the plugin did not work. Nothing deletes the logs.
 - **Keys.** What looks like a key, a token or a password is cut out of the texts before they are sent to a model, stored or logged. File paths are sent as they are. A key is found by its shape, or by a name such as `password:`, `API_KEY=` or `--token` before it. Some get through: after `password:` a password of plain words or of fewer than 8 characters, a random string of 40 characters with no name before it, a UUID, a value in a table cell beside its name.
 
 ## What it needs
@@ -83,6 +85,16 @@ rm -r ~/.claude/4oban    # its logs and lists of rules
 
 **Heavy commands.** After a Bash command that starts a whole test suite, a build of all packages or a load test, the agent reads that others may share the CPU: next time only what its change touches, with few workers, one at a time.
 
+**When a step is over.** That is a commit, a push or a pull request, a run of all tests that passed or goes on in the background, or the last task of the agent's list, if something was changed since the last one. Beside the result the agent reads what speaks for compacting now, if anything does:
+
+- The room left before Claude Code compacts by itself is smaller than what the last step took.
+- The session has already made as many requests to the model as it takes for a compaction to pay for itself. The agent gets that number and judges whether as many are still to come.
+- The last two checked turns broke rules, and most of the turns before them, since the last compaction, did not.
+
+It hears nothing in plan mode, after a test run that failed, while other agents work, and while a broken rule or a question to you is open. The next step that ends then counts for both.
+
+The agent decides. With the tool `compact` it says what the summary has to hold and what it does next. Once its turn is over the conversation is compacted, and the agent goes on with that step by itself. The closing message of the turn in between is not held; what was done in it is checked with the next one. Without a next step the session waits for you. A message of yours, or Esc, cancels what it had planned.
+
 **On screen.** The status line says when a check runs. The plugin's own steps are hidden until you expand the transcript. When a model call fails or takes too long (6 seconds for your message, 10 for the search of a closing message, 20 for a check of the rules), the message or the change goes through without it, and one line per session says which part failed and why.
 
 ## Known limits
@@ -92,7 +104,8 @@ rm -r ~/.claude/4oban    # its logs and lists of rules
 - Later changes in the same turn, and changes made by a script, a background command or an MCP tool, are looked at only at its end.
 - The plugin does not look at the repository. It knows the branch only when a command or a message names it.
 - The check after a turn sees one line per call, not what a file says after an edit, and not the calls of a subagent.
-- Only prompts typed in the terminal or sent over Remote Control count as yours. Prompts from `claude -p` or the Agent SDK bring no questions, and no check at the first change. Closing messages are held there too.
+- The prices that tell when a compaction pays are written into the plugin. For a model it does not know, and before the first compaction it has seen, that reason is left out.
+- Only prompts typed in the terminal or sent over Remote Control count as yours. Prompts from `claude -p` or the Agent SDK bring no questions, and no check at the first change. Closing messages are held there too, and nothing is said about compacting.
 
 ## Development
 
